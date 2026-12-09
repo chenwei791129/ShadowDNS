@@ -2,6 +2,8 @@ module github.com/chenwei791129/ShadowDNS
 
 go 1.27.0
 
+toolchain go1.27.5
+
 require (
 	github.com/cespare/xxhash/v2 v2.3.0
 	github.com/dchest/siphash v1.2.3
