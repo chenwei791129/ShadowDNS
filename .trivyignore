@@ -4,3 +4,11 @@
 # github.com/ProtonMail/go-crypto/openpgp implementation.
 # Re-check with `go list -deps` when Go dependencies change.
 GO-2026-5932
+
+# GHSA-8r27-mm5g-38ww is a denial of service in
+# github.com/blakesmith/ar through a negative archive-member size.
+# It is only an indirect dependency in go.mod: ShadowDNS code does
+# not import it, and the unmaintained upstream has no patched
+# version. Re-check with `go list -deps` when Go dependencies
+# change, and remove this entry once the dependency is gone.
+GHSA-8r27-mm5g-38ww
