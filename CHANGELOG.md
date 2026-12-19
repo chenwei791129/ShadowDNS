@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.2](https://github.com/chenwei791129/ShadowDNS/compare/v0.27.1...v0.27.2) (2026-12-19)
+
+
+### Bug Fixes
+
+* **deps:** bump golang.org/x/net to v0.64.0 ([#75](https://github.com/chenwei791129/ShadowDNS/issues/75)) ([6ad9b49](https://github.com/chenwei791129/ShadowDNS/commit/6ad9b49f45c7f293128d2a9ebcccaaaf4cf7af08))
+
 ## [0.27.1](https://github.com/chenwei791129/ShadowDNS/compare/v0.27.0...v0.27.1) (2026-10-13)
 
 
