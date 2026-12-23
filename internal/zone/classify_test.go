@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 	"go.uber.org/zap/zaptest/observer"
@@ -255,9 +255,9 @@ func TestFilterBackupRecords_NoSummaryWhenZeroDrops(t *testing.T) {
 		`mail.backup.com. 3600 IN MX 10 mx.backup.com.`,
 		`_sip._tcp.backup.com. 3600 IN SRV 0 5 5060 sip.backup.com.`,
 	} {
-		rr, err := dns.NewRR(line)
+		rr, err := dns.New(line)
 		if err != nil {
-			t.Fatalf("dns.NewRR(%q): %v", line, err)
+			t.Fatalf("dns.New(%q): %v", line, err)
 		}
 		z.AddRR(rr)
 	}

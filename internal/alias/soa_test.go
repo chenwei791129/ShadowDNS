@@ -3,7 +3,7 @@ package alias
 import (
 	"testing"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
 )
 
 func TestBackupSOA_NumericFieldsInherited(t *testing.T) {
@@ -93,7 +93,7 @@ func TestBackupSOA_RRTypePreserved(t *testing.T) {
 
 	got := BackupSOA(rootSOA, "root.com.", "backup.com.")
 
-	if got.Hdr.Rrtype != dns.TypeSOA {
-		t.Errorf("Rrtype: got %d, want %d (TypeSOA)", got.Hdr.Rrtype, dns.TypeSOA)
+	if dns.RRToType(got) != dns.TypeSOA {
+		t.Errorf("Rrtype: got %d, want %d (TypeSOA)", dns.RRToType(got), dns.TypeSOA)
 	}
 }

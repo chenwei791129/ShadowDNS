@@ -4,12 +4,12 @@ import (
 	"net"
 	"net/netip"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
 
 	"github.com/chenwei791129/ShadowDNS/internal/dnsutil"
 )
 
-// ResponseWriter wraps a dns.ResponseWriter and applies response rate limiting
+// ResponseWriter wraps a dnsutil.ResponseWriter and applies response rate limiting
 // at the single WriteMsg convergence point. It is installed at the ServeDNS
 // entry point inside the metrics wrapper and outside the real writer, so every
 // response path (including early error replies) flows through it.
@@ -21,7 +21,7 @@ import (
 // origin (known only after alias detection) are both recoverable from the
 // message and remote address at write time.
 type ResponseWriter struct {
-	dns.ResponseWriter
+	dnsutil.ResponseWriter
 	limiter *Limiter
 
 	// responsesNameOverride, when non-empty, replaces the imputed account name
@@ -50,7 +50,7 @@ func (w *ResponseWriter) SetResponsesAccountName(name string) {
 
 // NewResponseWriter wraps inner with rate limiting driven by l. A nil l makes
 // the wrapper a pass-through (every response delivered unchanged).
-func NewResponseWriter(inner dns.ResponseWriter, l *Limiter) *ResponseWriter {
+func NewResponseWriter(inner dnsutil.ResponseWriter, l *Limiter) *ResponseWriter {
 	return &ResponseWriter{ResponseWriter: inner, limiter: l}
 }
 

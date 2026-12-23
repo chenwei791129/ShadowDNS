@@ -4,14 +4,17 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"slices"
 	"testing"
 
+	dnsv2 "codeberg.org/miekg/dns"
 	"github.com/maxmind/mmdbwriter"
 	"github.com/maxmind/mmdbwriter/mmdbtype"
 	"github.com/miekg/dns"
 	"go4.org/netipx"
 
 	"github.com/chenwei791129/ShadowDNS/internal/config"
+	"github.com/chenwei791129/ShadowDNS/internal/testdns"
 	"github.com/chenwei791129/ShadowDNS/internal/view"
 	"github.com/chenwei791129/ShadowDNS/internal/zone"
 )
@@ -36,11 +39,11 @@ func TestParseQueryOpt_FirstECSWins(t *testing.T) {
 	addECS(req, 1, 24, 0, net.ParseIP("203.0.113.0"))
 	addECS(req, 1, 32, 0, net.ParseIP("198.51.100.7"))
 
-	got := parseQueryOpt(req)
+	got := parseQueryOpt(ecsRequest(req))
 	if got.ecs == nil {
 		t.Fatal("ecs = nil, want first ECS option")
 	}
-	if got.ecs.SourceNetmask != 24 || !got.ecs.Address.Equal(net.ParseIP("203.0.113.0")) {
+	if got.ecs.Netmask != 24 || got.ecs.Address != netip.MustParseAddr("203.0.113.0") {
 		t.Errorf("ecs = %+v, want first option (prefix 24, 203.0.113.0)", got.ecs)
 	}
 }
@@ -48,7 +51,7 @@ func TestParseQueryOpt_FirstECSWins(t *testing.T) {
 func TestParseQueryOpt_NoECS(t *testing.T) {
 	req := ednsQuery("www.root.com.", dns.TypeA, 1232)
 
-	got := parseQueryOpt(req)
+	got := parseQueryOpt(ecsRequest(req))
 	if got.ecs != nil {
 		t.Errorf("ecs = %+v without ECS option, want nil", got.ecs)
 	}
@@ -66,6 +69,28 @@ func ecsQuery(family uint16, prefix, scope uint8, addr net.IP) *dns.Msg {
 func serveECS(t *testing.T, ecsEnabled bool, req *dns.Msg) *dns.Msg {
 	t.Helper()
 	return serveECSState(t, ecsEnabled, optTestState(), req)
+}
+
+// ecsRequest converts req like testdns.Request, but copies ECS options field by
+// field: a packer masks or rejects the malformed ones these tests need.
+func ecsRequest(req *dns.Msg) *dnsv2.Msg {
+	req = req.Copy()
+	opt := req.IsEdns0()
+	var ecs []dnsv2.RR
+	opt.Option = slices.DeleteFunc(opt.Option, func(o dns.EDNS0) bool {
+		e, ok := o.(*dns.EDNS0_SUBNET)
+		if ok {
+			addr, _ := netip.AddrFromSlice(e.Address)
+			if e.Family == 1 {
+				addr = addr.Unmap()
+			}
+			ecs = append(ecs, &dnsv2.SUBNET{Family: e.Family, Netmask: e.SourceNetmask, Scope: e.SourceScope, Address: addr})
+		}
+		return ok
+	})
+	r := testdns.Request(req)
+	r.Pseudo = append(r.Pseudo, ecs...)
+	return r
 }
 
 // respECS extracts the ECS option from the response OPT record; nil when the
@@ -90,7 +115,7 @@ func TestParseQueryOpt_ECSAndCookieBothExtracted(t *testing.T) {
 	addCookie(req, "2464c4abcf10c957")
 	addECS(req, 1, 24, 0, net.ParseIP("203.0.113.0"))
 
-	got := parseQueryOpt(req)
+	got := parseQueryOpt(ecsRequest(req))
 	if got.cookie == nil {
 		t.Error("cookie = nil, want COOKIE option extracted alongside ECS")
 	}
@@ -201,7 +226,7 @@ func serveECSState(t *testing.T, ecsEnabled bool, st ServerState, req *dns.Msg) 
 	srv := NewServer(st, nil)
 	srv.ECSEnabled = ecsEnabled
 	w := &recordingWriter{}
-	srv.ServeDNS(w, req)
+	srv.Handle(w, ecsRequest(req))
 	resp := new(dns.Msg)
 	if err := resp.Unpack(w.Packed); err != nil {
 		t.Fatalf("unpack response: %v", err)

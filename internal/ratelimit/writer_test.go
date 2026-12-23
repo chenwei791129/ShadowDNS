@@ -4,7 +4,7 @@ import (
 	"net"
 	"testing"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
 
 	"github.com/chenwei791129/ShadowDNS/internal/config"
 )

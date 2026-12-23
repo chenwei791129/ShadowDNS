@@ -14,6 +14,7 @@ import (
 	"go.uber.org/zap/zapcore"
 	"go.uber.org/zap/zaptest/observer"
 
+	"github.com/chenwei791129/ShadowDNS/internal/testdns"
 	"github.com/chenwei791129/ShadowDNS/internal/zone"
 )
 
@@ -34,9 +35,9 @@ func makeZoneWithNSAndMNAME(origin, mname string, nsTargets []string) *zone.Zone
 		Mbox:   "hostmaster." + origin,
 		Serial: 1,
 	}
-	z.AddRR(soa)
+	z.AddRR(testdns.RR(soa))
 	for _, ns := range nsTargets {
-		z.AddRR(&dns.NS{
+		z.AddRR(testdns.RR(&dns.NS{
 			Hdr: dns.RR_Header{
 				Name:   origin,
 				Rrtype: dns.TypeNS,
@@ -44,7 +45,7 @@ func makeZoneWithNSAndMNAME(origin, mname string, nsTargets []string) *zone.Zone
 				Ttl:    3600,
 			},
 			Ns: ns,
-		})
+		}))
 	}
 	return z
 }
@@ -52,7 +53,7 @@ func makeZoneWithNSAndMNAME(origin, mname string, nsTargets []string) *zone.Zone
 // addGlueA inserts an A RR for `host` (FQDN, case as supplied) with the given
 // dotted-quad address into z.Records, simulating an in-zone glue record.
 func addGlueA(z *zone.Zone, host, ipv4 string) {
-	z.AddRR(&dns.A{
+	z.AddRR(testdns.RR(&dns.A{
 		Hdr: dns.RR_Header{
 			Name:   host,
 			Rrtype: dns.TypeA,
@@ -60,12 +61,12 @@ func addGlueA(z *zone.Zone, host, ipv4 string) {
 			Ttl:    3600,
 		},
 		A: net.ParseIP(ipv4).To4(),
-	})
+	}))
 }
 
 // addGlueAAAA inserts an AAAA RR for `host` with the given IPv6 address.
 func addGlueAAAA(z *zone.Zone, host, ipv6 string) {
-	z.AddRR(&dns.AAAA{
+	z.AddRR(testdns.RR(&dns.AAAA{
 		Hdr: dns.RR_Header{
 			Name:   host,
 			Rrtype: dns.TypeAAAA,
@@ -73,7 +74,7 @@ func addGlueAAAA(z *zone.Zone, host, ipv6 string) {
 			Ttl:    3600,
 		},
 		AAAA: net.ParseIP(ipv6),
-	})
+	}))
 }
 
 // findTarget returns the NotifyTarget whose Host equals the FQDN of `host`,
@@ -203,10 +204,11 @@ func TestNotifyTargets_GlueLookupScopedToOwnZone(t *testing.T) {
 	// Zone B: elsewhere.test. — owns the A record for ns.elsewhere.test.
 	// (separate *zone.Zone instance; the helper must not see it)
 	zB := &zone.Zone{Origin: "elsewhere.test."}
-	zB.AddRR(&dns.SOA{
-		Hdr: dns.RR_Header{Name: "elsewhere.test.", Rrtype: dns.TypeSOA, Class: dns.ClassINET},
-		Ns:  "ns1.elsewhere.test.",
-	})
+	zB.AddRR(testdns.RR(&dns.SOA{
+		Hdr:  dns.RR_Header{Name: "elsewhere.test.", Rrtype: dns.TypeSOA, Class: dns.ClassINET},
+		Ns:   "ns1.elsewhere.test.",
+		Mbox: "admin.elsewhere.test.",
+	}))
 	addGlueA(zB, "ns.elsewhere.test.", "10.99.99.99")
 
 	targets := NotifyTargets(zA)
@@ -253,10 +255,11 @@ func TestNotifyTargets_UnmatchedMNAME_ReturnsAll(t *testing.T) {
 func TestNotifyTargets_NoNS(t *testing.T) {
 	z := &zone.Zone{Origin: "example.com."}
 	soa := &dns.SOA{
-		Hdr: dns.RR_Header{Name: "example.com.", Rrtype: dns.TypeSOA, Class: dns.ClassINET},
-		Ns:  "ns1.example.com.",
+		Hdr:  dns.RR_Header{Name: "example.com.", Rrtype: dns.TypeSOA, Class: dns.ClassINET},
+		Ns:   "ns1.example.com.",
+		Mbox: "admin.example.com.",
 	}
-	z.AddRR(soa)
+	z.AddRR(testdns.RR(soa))
 
 	targets := NotifyTargets(z)
 	if len(targets) != 0 {

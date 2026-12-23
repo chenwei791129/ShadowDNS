@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"path/filepath"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
 )
 
 // loadedFile pairs a physical file path with its raw bytes, pre-split
@@ -25,6 +25,7 @@ type sourcedRR struct {
 	File      string
 	StartLine int
 	EndLine   int
+	OwnerLine int // see lexeme.OwnerLine
 }
 
 // loadZoneTree loads mainPath plus every file transitively pulled in by its
@@ -32,8 +33,8 @@ type sourcedRR struct {
 // merged list of sourcedRR in traversal order.
 //
 // Relative `$INCLUDE` paths are resolved against the directory of the file
-// containing the directive, matching miekg/dns's zone parser and therefore
-// the server's runtime loader. baseDir is used as the fallback when
+// containing the directive, matching the zone parser and therefore the
+// server's runtime loader. baseDir is used as the fallback when
 // mainPath itself is relative. Include cycles abort with an error naming
 // the file chain.
 func loadZoneTree(mainPath, origin, baseDir string, initialTTL uint32) ([]loadedFile, []sourcedRR, error) {
@@ -77,6 +78,7 @@ func loadZoneTree(mainPath, origin, baseDir string, initialTTL uint32) ([]loaded
 					File:      absPath,
 					StartLine: lx.StartLine,
 					EndLine:   lx.EndLine,
+					OwnerLine: lx.OwnerLine,
 				})
 			case kindDirective:
 				if lx.DirectiveName == directiveInclude {

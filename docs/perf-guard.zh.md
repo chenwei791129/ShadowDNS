@@ -41,7 +41,7 @@ Benchmark results: benchmark-results/compare-1234567890
 | 修改範圍 | 例子 |
 |---|---|
 | 查詢熱路徑 | View 比對、zone 查找、別名改寫、CNAME 鏈、ECS、組合回應、每筆查詢都會更新的指標 |
-| DNS 與熱路徑函式庫 | `github.com/miekg/dns`、GeoIP 查詢或雜湊函式庫 |
+| DNS 與熱路徑函式庫 | `codeberg.org/miekg/dns`、GeoIP 查詢或雜湊函式庫 |
 | Go runtime | Go 版本、垃圾回收設定、`GOMAXPROCS` 的處理方式 |
 | 載入與重新載入 | 解析 zone、載入設定、記憶體中的資料結構、切換執行狀態 |
 

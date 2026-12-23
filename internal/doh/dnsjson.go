@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
 
 	"github.com/chenwei791129/ShadowDNS/internal/dnsutil"
 )
@@ -79,51 +79,23 @@ func (s *Server) serveJSON(w http.ResponseWriter, r *http.Request, q url.Values)
 		http.Error(w, "missing name query parameter", http.StatusBadRequest)
 		return
 	}
-	// dns.Fqdn only appends a trailing dot; the on-wire letter case is
-	// preserved so the JSON Question name and any owner echo match wire DoH.
-	fqdn := dns.Fqdn(name)
-	// A label over 63 octets or a name over 255 octets is malformed client
-	// input: the wire path's Unpack would reject it, so validate here and
-	// return 400 rather than letting the over-long name fail downstream and
-	// surface as a 500.
-	if _, ok := dns.IsDomainName(fqdn); !ok {
+	// NormalizeName rejects what the wire path could not decode (a label over 63
+	// octets, a name over 255), so malformed input gets a 400 here instead of
+	// failing downstream as a 500. It keeps the letter case and returns the exact
+	// form a wire query's name has: without that, a raw control byte in the URL
+	// would reach the query log and let an unauthenticated client forge lines.
+	fqdn, ok := dnsutil.NormalizeName(name)
+	if !ok {
 		http.Error(w, "invalid name query parameter", http.StatusBadRequest)
 		return
 	}
-	// Canonicalize the name to the exact on-wire presentation form the
-	// wire-format path produces. dns.IsDomainName is a structural validator
-	// that accepts raw control bytes (e.g. a newline in the URL name), and
-	// dns.Fqdn does not escape; without this step those bytes would reach
-	// Question[0].Name verbatim and, via the query log, let an unauthenticated
-	// client forge log lines (the wire path is safe only because
-	// UnpackDomainName escapes control bytes to \DDD). A wire round-trip
-	// applies that same escaping, so control bytes and master-file special
-	// characters are rendered identically to a wire-unpacked query and no raw
-	// control byte survives downstream. The buffer is stack-allocated (a wire
-	// name is at most 255 octets).
-	var wire [256]byte
-	off, err := dns.PackDomainName(fqdn, wire[:], 0, nil, false)
-	if err != nil {
-		// Unreachable for an IsDomainName-valid name (<=255 octets); guarded
-		// defensively so a name that cannot be encoded on the wire is rejected
-		// rather than dispatched or surfaced as a 500.
-		http.Error(w, "invalid name query parameter", http.StatusBadRequest)
-		return
-	}
-	canonical, _, err := dns.UnpackDomainName(wire[:off], 0)
-	if err != nil {
-		http.Error(w, "invalid name query parameter", http.StatusBadRequest)
-		return
-	}
-	fqdn = canonical
 	qtype, ok := parseQType(q.Get("type"))
 	if !ok {
 		http.Error(w, "invalid type query parameter", http.StatusBadRequest)
 		return
 	}
 
-	req := new(dns.Msg)
-	req.SetQuestion(fqdn, qtype)
+	req := &dns.Msg{Question: []dns.RR{dnsutil.NewQuestion(fqdn, qtype)}}
 	req.RecursionDesired = true
 	// The cd parameter is tolerated but ignored: req.CheckingDisabled stays
 	// false so the response CD bit is false. do and ct are likewise ignored.
@@ -134,13 +106,12 @@ func (s *Server) serveJSON(w http.ResponseWriter, r *http.Request, q url.Values)
 			http.Error(w, "invalid edns_client_subnet query parameter", http.StatusBadRequest)
 			return
 		}
-		// Attach the ECS option to a fresh OPT record so the shared query path
+		// Attach the ECS option with an OPT record so the shared query path
 		// sees it exactly as it would on a wire query carrying ECS. The
 		// advertised UDP size is immaterial for this synthetic in-process query
 		// (the DoH writer never truncates), so the library default is fine.
-		req.SetEdns0(dns.DefaultMsgSize, false)
-		opt := req.IsEdns0()
-		opt.Option = append(opt.Option, ecsOpt)
+		req.UDPSize = dns.DefaultMsgSize
+		req.Pseudo = []dns.RR{ecsOpt}
 	}
 
 	rw := newJSONResponseWriter(remoteTCPAddr(r), localTCPAddr(r))
@@ -187,7 +158,7 @@ func parseQType(v string) (uint16, bool) {
 // as [] rather than null.
 func buildJSONResponse(m *dns.Msg) jsonResponse {
 	resp := jsonResponse{
-		Status:   m.Rcode,
+		Status:   int(m.Rcode),
 		TC:       m.Truncated,
 		RD:       m.RecursionDesired,
 		RA:       m.RecursionAvailable,
@@ -197,15 +168,15 @@ func buildJSONResponse(m *dns.Msg) jsonResponse {
 		Answer:   make([]jsonAnswer, 0, len(m.Answer)),
 	}
 	for _, qd := range m.Question {
-		resp.Question = append(resp.Question, jsonQuestion{Name: qd.Name, Type: qd.Qtype})
+		resp.Question = append(resp.Question, jsonQuestion{Name: qd.Header().Name, Type: dns.RRToType(qd)})
 	}
 	for _, rr := range m.Answer {
 		hdr := rr.Header()
 		resp.Answer = append(resp.Answer, jsonAnswer{
 			Name: hdr.Name,
-			Type: hdr.Rrtype,
-			TTL:  hdr.Ttl,
-			Data: rdataString(rr),
+			Type: dns.RRToType(rr),
+			TTL:  hdr.TTL,
+			Data: rdataText(rr),
 		})
 	}
 	if ecs := responseECS(m); ecs != "" {
@@ -214,24 +185,21 @@ func buildJSONResponse(m *dns.Msg) jsonResponse {
 	return resp
 }
 
-// rdataString returns the RDATA in DNS presentation format by stripping the
-// record header from the record's full presentation form. The header rendered
-// by miekg/dns is always the four tab-separated fields name, TTL, class, and
-// type followed by a tab, so the RDATA is everything after the 4th tab. Slicing
-// at that tab renders the record once (rr.String()), avoiding a second header
-// render, and keeps multi-field RDATA (SOA, MX) and quoted TXT data intact.
-func rdataString(rr dns.RR) string {
-	s := rr.String()
-	tabs := 0
-	for i := 0; i < len(s); i++ {
-		if s[i] == '\t' {
-			tabs++
-			if tabs == 4 {
-				return s[i+1:]
-			}
-		}
+// rdataText returns the RDATA in presentation format. CAA values and URI targets
+// are held decoded, and the library expects backslashes in them to be escaped.
+func rdataText(rr dns.RR) string {
+	escape := func(s string) string { return strings.ReplaceAll(s, `\`, `\\`) }
+	switch v := rr.(type) {
+	case *dns.CAA:
+		data := v.CAA
+		data.Value = escape(data.Value)
+		return data.String()
+	case *dns.URI:
+		data := v.URI
+		data.Target = escape(data.Target)
+		return data.String()
 	}
-	return s
+	return rr.Data().String()
 }
 
 // responseECS formats the server-populated EDNS Client Subnet option as
@@ -239,15 +207,11 @@ func rdataString(rr dns.RR) string {
 // none. This authoritative server echoes scope == source, so the scope-prefix
 // reflects the source prefix it applied rather than a narrowed geo boundary.
 func responseECS(m *dns.Msg) string {
-	opt := m.IsEdns0()
-	if opt == nil {
-		return ""
-	}
-	for _, o := range opt.Option {
-		if e, ok := o.(*dns.EDNS0_SUBNET); ok {
-			return e.Address.String() + "/" +
-				strconv.Itoa(int(e.SourceNetmask)) + "/" +
-				strconv.Itoa(int(e.SourceScope))
+	for _, o := range m.Pseudo {
+		if e, ok := o.(*dns.SUBNET); ok {
+			return e.Address.Unmap().String() + "/" +
+				strconv.Itoa(int(e.Netmask)) + "/" +
+				strconv.Itoa(int(e.Scope))
 		}
 	}
 	return ""

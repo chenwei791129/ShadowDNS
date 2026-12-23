@@ -1,11 +1,12 @@
 package dnsutil
 
 import (
-	"net"
+	"errors"
 	"net/netip"
 	"strings"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
+	"codeberg.org/miekg/dns/pkg/dnsnet"
 )
 
 const (
@@ -22,7 +23,7 @@ const (
 // for an IPv4 address and /56 for an IPv6 address. Host bits beyond the
 // source prefix are masked to zero so the option is not rejected as
 // malformed by ClassifyECS. It reports ok=false for an unparseable value.
-func ParseECSParam(s string) (*dns.EDNS0_SUBNET, bool) {
+func ParseECSParam(s string) (*dns.SUBNET, bool) {
 	var p netip.Prefix
 	if strings.Contains(s, "/") {
 		pp, err := netip.ParsePrefix(s)
@@ -55,7 +56,7 @@ func ParseECSParam(s string) (*dns.EDNS0_SUBNET, bool) {
 // and SCOPE PREFIX-LENGTH is 0, as required for a query option. It returns nil
 // for an invalid prefix. The FAMILY and address width are derived from the
 // prefix's address, the single point where ECS family shape is built.
-func BuildQueryECS(p netip.Prefix) *dns.EDNS0_SUBNET {
+func BuildQueryECS(p netip.Prefix) *dns.SUBNET {
 	if !p.IsValid() {
 		return nil
 	}
@@ -67,19 +68,64 @@ func BuildQueryECS(p netip.Prefix) *dns.EDNS0_SUBNET {
 	}
 	// Reject a prefix whose length exceeds the family's address width — e.g. a
 	// v4-mapped IPv6 input like ::ffff:198.51.100.0/120 unmaps to IPv4 but
-	// keeps SourceNetmask 120, which ClassifyECS would later reject as
+	// keeps Netmask 120, which ClassifyECS would later reject as
 	// malformed (and silently discard). Catch it here so the caller returns a
 	// 400 instead of injecting an option the server drops.
 	if int(masked.Bits()) > familyBits(family) {
 		return nil
 	}
-	return &dns.EDNS0_SUBNET{
-		Code:          dns.EDNS0SUBNET,
-		Family:        family,
-		SourceNetmask: uint8(masked.Bits()),
-		SourceScope:   0,
-		Address:       net.IP(addr.AsSlice()),
+	return &dns.SUBNET{
+		Family:  family,
+		Netmask: uint8(masked.Bits()),
+		Scope:   0,
+		Address: addr,
 	}
+}
+
+// wireECS decodes an ECS option keeping what ClassifyECS must see. The library's
+// decoder silently drops ADDRESS octets beyond SOURCE PREFIX-LENGTH, which RFC
+// 7871 requires to be zero, and rejects the message when some are missing.
+// UnpackRequest replaces it with the plain SUBNET it embeds.
+type wireECS struct {
+	dns.SUBNET
+}
+
+func init() {
+	dns.CodeToRR[dns.CodeSUBNET] = func() dns.EDNS0 { return new(wireECS) }
+	// Unused here, and the library rejects its valid 4-octet form (RFC 9664).
+	delete(dns.CodeToRR, dns.CodeUPDATELEASE)
+}
+
+// Type implements dns.Typer.
+func (e *wireECS) Type() uint16 { return dns.CodeSUBNET }
+
+// Pack implements dns.Packer. A decoded option is never packed in this form.
+func (e *wireECS) Pack(msg []byte, _ int) (int, error) {
+	return len(msg), errors.New("dnsutil: undecoded ECS option")
+}
+
+// Unpack implements dns.Packer.
+func (e *wireECS) Unpack(s *dnsnet.String) error {
+	var addr []byte
+	if !s.ReadUint16(&e.Family) || !s.ReadUint8(&e.Netmask) || !s.ReadUint8(&e.Scope) ||
+		!s.ReadBytes(&addr, len(s.String)) {
+		return errors.New("dnsutil: ECS option too short")
+	}
+	bits := familyBits(e.Family)
+	if e.Family == 0 {
+		if e.Netmask != 0 {
+			return errors.New("dnsutil: ECS prefix without a family")
+		}
+		e.Address = netip.IPv4Unspecified()
+		return nil
+	}
+	if bits == 0 || int(e.Netmask) > bits || int(e.Scope) > bits {
+		return errors.New("dnsutil: bad ECS family or prefix length")
+	}
+	full := make([]byte, bits/8)
+	copy(full, addr)
+	e.Address, _ = netip.AddrFromSlice(full)
+	return nil
 }
 
 // ECSClass is the handler-layer classification of an EDNS Client Subnet
@@ -118,43 +164,41 @@ func familyBits(family uint16) int {
 // directly-constructed values that dns msg unpacking would reject — yields a
 // classification without panicking. Malformed checks take precedence over
 // the opt-out classification.
-func ClassifyECS(e *dns.EDNS0_SUBNET) (ECSClass, netip.Addr) {
+func ClassifyECS(e *dns.SUBNET) (ECSClass, netip.Addr) {
 	if e == nil {
 		return ECSMalformed, netip.Addr{}
 	}
 	// RFC 7871 mandates SCOPE PREFIX-LENGTH 0 in queries.
-	if e.SourceScope != 0 {
+	if e.Scope != 0 {
 		return ECSMalformed, netip.Addr{}
 	}
 
 	// FAMILY 0 is only well-formed as the opt-out shape: prefix 0 and an
-	// all-zero (or absent) address. IsUnspecified, not a raw byte scan: the
-	// library's unpack delivers FAMILY 0 addresses as the 16-byte v4-mapped
-	// net.IPv4zero, whose mapping bytes are non-zero.
+	// all-zero (or absent) address. The library's
+	// unpack delivers FAMILY 0 addresses as 0.0.0.0.
 	if e.Family == 0 {
-		if e.SourceNetmask == 0 && (len(e.Address) == 0 || e.Address.IsUnspecified()) {
+		if e.Netmask == 0 && (!e.Address.IsValid() || e.Address.Unmap().IsUnspecified()) {
 			return ECSOptOut, netip.Addr{}
 		}
 		return ECSMalformed, netip.Addr{}
 	}
 
 	bits := familyBits(e.Family)
-	if bits == 0 || int(e.SourceNetmask) > bits {
+	if bits == 0 || int(e.Netmask) > bits {
 		return ECSMalformed, netip.Addr{}
 	}
 
 	// An absent address carries no non-zero bits: opt-out for prefix 0,
 	// malformed for any longer prefix (no bits to cover it).
-	if len(e.Address) == 0 {
-		if e.SourceNetmask == 0 {
+	if !e.Address.IsValid() {
+		if e.Netmask == 0 {
 			return ECSOptOut, netip.Addr{}
 		}
 		return ECSMalformed, netip.Addr{}
 	}
 
-	// The address is a raw net.IP that may have any length when directly
-	// constructed, so normalize defensively rather than trusting unpack
-	// invariants.
+	// A directly constructed option may pair any address with any family, so
+	// check rather than trusting unpack invariants.
 	addr, ok := familyAddr(e.Family, e.Address)
 	if !ok {
 		return ECSMalformed, netip.Addr{}
@@ -163,10 +207,10 @@ func ClassifyECS(e *dns.EDNS0_SUBNET) (ECSClass, netip.Addr) {
 	// Masked zeroes them, so any difference means a stray bit was set. With
 	// prefix 0 every bit is beyond the prefix, making a non-zero address
 	// malformed rather than opt-out.
-	if netip.PrefixFrom(addr, int(e.SourceNetmask)).Masked().Addr() != addr {
+	if netip.PrefixFrom(addr, int(e.Netmask)).Masked().Addr() != addr {
 		return ECSMalformed, netip.Addr{}
 	}
-	if e.SourceNetmask == 0 {
+	if e.Netmask == 0 {
 		return ECSOptOut, netip.Addr{}
 	}
 	// Unmap canonicalizes a v4-mapped FAMILY 2 address into plain IPv4,
@@ -178,50 +222,43 @@ func ClassifyECS(e *dns.EDNS0_SUBNET) (ECSClass, netip.Addr) {
 // EchoECS builds the response ECS option for a query option q: FAMILY,
 // SOURCE PREFIX-LENGTH and ADDRESS are echoed verbatim and SCOPE
 // PREFIX-LENGTH is set to scope (RFC 7871 section 7.1.3). The returned
-// option aliases q.Address rather than copying it — the request is owned by
-// the handler goroutine and is not read after response assembly (the same
-// invariant attachOPT relies on to reuse the request's OPT record), so the
-// alias saves a per-query allocation.
-func EchoECS(q *dns.EDNS0_SUBNET, scope uint8) *dns.EDNS0_SUBNET {
-	resp := &dns.EDNS0_SUBNET{
-		Code:          dns.EDNS0SUBNET,
-		Family:        q.Family,
-		SourceNetmask: q.SourceNetmask,
-		SourceScope:   scope,
-		Address:       q.Address,
+// option is a new value; q is left unchanged.
+func EchoECS(q *dns.SUBNET, scope uint8) *dns.SUBNET {
+	resp := &dns.SUBNET{
+		Family:  q.Family,
+		Netmask: q.Netmask,
+		Scope:   scope,
+		Address: q.Address,
 	}
-	if len(q.Address) == 0 {
-		// A directly-constructed opt-out option may carry a nil address, but
-		// the dns library refuses to pack FAMILY 1/2 options without one. The
-		// zero sentinel packs to the same empty wire form (the address field
-		// is truncated to ceil(prefix/8) bytes).
+	if !q.Address.IsValid() {
+		// A directly-constructed opt-out option may carry no address. The zero
+		// address has the same empty wire form and renders sensibly as text.
 		switch q.Family {
 		case 1:
-			resp.Address = net.IPv4zero
+			resp.Address = netip.IPv4Unspecified()
 		case 2:
-			resp.Address = net.IPv6zero
+			resp.Address = netip.IPv6Unspecified()
 		}
 	}
 	return resp
 }
 
-// familyAddr converts a raw ECS address to a netip.Addr of the width the
-// family dictates. Length mismatches (e.g. a 4-byte address with FAMILY 2,
-// or a non-IPv4-mappable 16-byte address with FAMILY 1) report !ok.
-func familyAddr(family uint16, ip net.IP) (netip.Addr, bool) {
-	switch family {
-	case 1:
-		ip4 := ip.To4()
-		if ip4 == nil {
-			return netip.Addr{}, false
-		}
-		return netip.AddrFromSlice(ip4)
-	case 2:
-		if len(ip) != net.IPv6len {
-			return netip.Addr{}, false
-		}
-		return netip.AddrFromSlice(ip)
-	default:
-		return netip.Addr{}, false
+// ECSOption returns e as an option that can be packed. The library decodes the
+// FAMILY 0 opt-out (dig +subnet=0) but refuses to encode it, so that one is
+// spelled out: FAMILY 0, SOURCE and SCOPE PREFIX-LENGTH 0, no address.
+func ECSOption(e *dns.SUBNET) dns.RR {
+	if e.Family == 0 {
+		return &dns.ERFC3597{EDNS0Code: dns.CodeSUBNET, Code: "00000000"}
 	}
+	return e
+}
+
+// familyAddr returns addr in the width the family dictates. A mismatch (an IPv4
+// address with FAMILY 2, or an IPv6 address that is not IPv4-mapped with FAMILY
+// 1) reports !ok.
+func familyAddr(family uint16, addr netip.Addr) (netip.Addr, bool) {
+	if family == 1 {
+		addr = addr.Unmap()
+	}
+	return addr, addr.BitLen() == familyBits(family)
 }

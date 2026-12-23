@@ -2,15 +2,18 @@ package transfer
 
 import (
 	"net"
+	"net/netip"
 	"testing"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
+	"codeberg.org/miekg/dns/rdata"
 	"go.uber.org/zap"
 
+	"github.com/chenwei791129/ShadowDNS/internal/dnsutil"
 	"github.com/chenwei791129/ShadowDNS/internal/zone"
 )
 
-// fakeTCPResponseWriter is a TCP-style dns.ResponseWriter that captures the
+// fakeTCPResponseWriter is a TCP-style dnsutil.ResponseWriter that captures the
 // reply message instead of writing it to a socket. LocalAddr returns a
 // *net.TCPAddr so dnsutil.IsUDP reports false (i.e. the request looks like it
 // arrived over TCP, the only transport AXFR is served on).
@@ -52,15 +55,15 @@ func TestHandleAXFR_NilSOA_Refused(t *testing.T) {
 	// Zone with a record but no SOA — z.SOA stays nil.
 	z := &zone.Zone{Origin: origin}
 	z.AddRR(&dns.A{
-		Hdr: dns.RR_Header{Name: "www." + origin, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
-		A:   net.ParseIP("192.0.2.10"),
+		Hdr: dns.Header{Name: "www." + origin, Class: dns.ClassINET, TTL: 300},
+		A:   rdata.A{Addr: netip.MustParseAddr("192.0.2.10")},
 	})
 	if z.SOA != nil {
 		t.Fatalf("test setup: expected nil SOA, got %v", z.SOA)
 	}
 
 	req := new(dns.Msg)
-	req.SetAxfr(origin)
+	req.Question = []dns.RR{dnsutil.NewQuestion(origin, dns.TypeAXFR)}
 
 	w := &fakeTCPResponseWriter{}
 	HandleAXFR(w, req, z, zap.NewNop())
@@ -85,15 +88,15 @@ func TestHandleAliasAXFR_NilRootSOA_Refused(t *testing.T) {
 	// Root zone with a record but no SOA — rootZone.SOA stays nil.
 	rootZone := &zone.Zone{Origin: rootOrigin}
 	rootZone.AddRR(&dns.A{
-		Hdr: dns.RR_Header{Name: "www." + rootOrigin, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
-		A:   net.ParseIP("192.0.2.20"),
+		Hdr: dns.Header{Name: "www." + rootOrigin, Class: dns.ClassINET, TTL: 300},
+		A:   rdata.A{Addr: netip.MustParseAddr("192.0.2.20")},
 	})
 	if rootZone.SOA != nil {
 		t.Fatalf("test setup: expected nil root SOA, got %v", rootZone.SOA)
 	}
 
 	req := new(dns.Msg)
-	req.SetAxfr(backupOrigin)
+	req.Question = []dns.RR{dnsutil.NewQuestion(backupOrigin, dns.TypeAXFR)}
 
 	w := &fakeTCPResponseWriter{}
 	HandleAliasAXFR(w, req, backupOrigin, backupOrigin, rootZone, nil, false, zap.NewNop())

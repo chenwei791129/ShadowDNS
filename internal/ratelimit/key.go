@@ -1,7 +1,7 @@
 package ratelimit
 
 import (
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
 
 	"github.com/chenwei791129/ShadowDNS/internal/dnsutil"
 )
@@ -25,7 +25,7 @@ func ImputedName(m *dns.Msg, category Category) string {
 	switch category {
 	case CategoryResponses:
 		if len(m.Question) > 0 {
-			return dnsutil.LookupKey(m.Question[0].Name)
+			return dnsutil.LookupKey(m.Question[0].Header().Name)
 		}
 		return ""
 	case CategoryNxdomains, CategoryNodata:

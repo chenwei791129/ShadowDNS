@@ -2,20 +2,22 @@ package server
 
 import (
 	"bytes"
-	"errors"
 	"net"
 	"net/netip"
 	"strings"
 	"testing"
 
+	dnsv2 "codeberg.org/miekg/dns"
 	"github.com/miekg/dns"
 
 	"github.com/chenwei791129/ShadowDNS/internal/config"
+	"github.com/chenwei791129/ShadowDNS/internal/dnsutil"
+	"github.com/chenwei791129/ShadowDNS/internal/testdns"
 	"github.com/chenwei791129/ShadowDNS/internal/zone"
 )
 
-// recordingWriter is a UDP dns.ResponseWriter stub that captures the bytes
-// written via WriteMsg or Write, so tests can inspect the wire format.
+// recordingWriter is a UDP dnsutil.ResponseWriter stub that captures the bytes
+// written via WriteMsg, so tests can inspect the wire format.
 type recordingWriter struct {
 	Packed []byte
 }
@@ -28,26 +30,17 @@ func (r *recordingWriter) RemoteAddr() net.Addr {
 	return &net.UDPAddr{IP: net.IPv4(127, 0, 0, 2), Port: 40000}
 }
 
-func (r *recordingWriter) WriteMsg(m *dns.Msg) error {
-	b, err := m.Pack()
-	if err != nil {
-		return err
+func (r *recordingWriter) WriteMsg(m *dnsv2.Msg) error {
+	if len(m.Data) == 0 {
+		if err := dnsutil.PackMsg(m); err != nil {
+			return err
+		}
 	}
-	r.Packed = b
+	r.Packed = m.Data[dnsv2.MsgPrefixSize:]
 	return nil
 }
 
-func (r *recordingWriter) Write(b []byte) (int, error) {
-	r.Packed = append([]byte(nil), b...)
-	return len(b), nil
-}
-
-func (r *recordingWriter) Close() error        { return nil }
-func (r *recordingWriter) TsigStatus() error   { return errors.New("not signed") }
-func (r *recordingWriter) TsigTimersOnly(bool) {}
-func (r *recordingWriter) Hijack()             {}
-
-// addrFromRemoteWriter is a minimal dns.ResponseWriter stub used by
+// addrFromRemoteWriter is a minimal dnsutil.ResponseWriter stub used by
 // TestAddrFromRemote that returns a configurable RemoteAddr (or nil).
 type addrFromRemoteWriter struct {
 	remote net.Addr
@@ -55,12 +48,7 @@ type addrFromRemoteWriter struct {
 
 func (w *addrFromRemoteWriter) LocalAddr() net.Addr       { return nil }
 func (w *addrFromRemoteWriter) RemoteAddr() net.Addr      { return w.remote }
-func (w *addrFromRemoteWriter) WriteMsg(*dns.Msg) error   { return nil }
-func (w *addrFromRemoteWriter) Write([]byte) (int, error) { return 0, nil }
-func (w *addrFromRemoteWriter) Close() error              { return nil }
-func (w *addrFromRemoteWriter) TsigStatus() error         { return errors.New("not signed") }
-func (w *addrFromRemoteWriter) TsigTimersOnly(bool)       {}
-func (w *addrFromRemoteWriter) Hijack()                   {}
+func (w *addrFromRemoteWriter) WriteMsg(*dnsv2.Msg) error { return nil }
 
 // stubNetAddr is a non-UDP/TCP net.Addr used to exercise the default arm
 // fallback in addrFromRemote.
@@ -156,6 +144,21 @@ func buildTXTQuery(qname string, bufferSize uint16) *dns.Msg {
 	return req
 }
 
+// serveAnswer runs replyWithAnswer on independently built records and request.
+func serveAnswer(w dnsutil.ResponseWriter, req *dns.Msg, answer []dns.RR) {
+	r := testdns.Request(req)
+	replyWithAnswer(w, r, parseQueryOpt(r), testdns.RRs(answer))
+}
+
+// packedLen packs m and returns its wire size.
+func packedLen(t testing.TB, m *dnsv2.Msg) int {
+	t.Helper()
+	if err := dnsutil.PackMsg(m); err != nil {
+		t.Fatalf("pack: %v", err)
+	}
+	return wireLen(m)
+}
+
 // makeTXTsAtOwner builds n TXT RRs sharing owner, each with a unique value
 // of length valueLen so the RDATA itself cannot be compressed away.
 func makeTXTsAtOwner(owner string, n, valueLen int) []dns.RR {
@@ -190,7 +193,7 @@ func TestReplyWithAnswer_UsesNameCompression(t *testing.T) {
 	req := buildTXTQuery(owner, 4096)
 
 	w := &recordingWriter{}
-	replyWithAnswer(w, req, parseQueryOpt(req), answer)
+	serveAnswer(w, req, answer)
 
 	if len(w.Packed) == 0 {
 		t.Fatal("recordingWriter captured no bytes")
@@ -228,7 +231,7 @@ func TestReplyWithAnswer_UDPRespectsEDNS0Budget(t *testing.T) {
 	req := buildTXTQuery(owner, 4096)
 
 	w := &recordingWriter{}
-	replyWithAnswer(w, req, parseQueryOpt(req), answer)
+	serveAnswer(w, req, answer)
 
 	if got := len(w.Packed); got > 4096 {
 		t.Errorf("packed wire size %d bytes exceeds EDNS0 budget 4096", got)
@@ -268,7 +271,7 @@ func TestReplyWithAnswer_UDPNoEDNSFallsBackTo512(t *testing.T) {
 	req := buildTXTQuery(owner, 0)           // no EDNS → 512 budget
 
 	w := &recordingWriter{}
-	replyWithAnswer(w, req, parseQueryOpt(req), answer)
+	serveAnswer(w, req, answer)
 
 	if got := len(w.Packed); got > 512 {
 		t.Errorf("packed wire size %d bytes exceeds 512-byte fallback budget", got)
@@ -288,15 +291,11 @@ func TestReplyWithAnswer_UDPNoEDNSFallsBackTo512(t *testing.T) {
 // ---------------------------------------------------------------------------
 
 // buildTruncMsg assembles a compressed reply carrying answer, matching the
-// state truncateForUDP sees when replyWithAnswer calls it (SetReply + AA=1 +
-// Compress=true), so these unit tests exercise the real truncation path.
-func buildTruncMsg(owner string, answer []dns.RR) *dns.Msg {
-	req := buildTXTQuery(owner, 0)
-	m := new(dns.Msg)
-	m.SetReply(req)
+// state truncateForUDP sees when replyWithAnswer calls it (reply + AA=1), so these unit tests exercise the real truncation path.
+func buildTruncMsg(owner string, answer []dns.RR) *dnsv2.Msg {
+	m := dnsutil.Reply(testdns.Request(buildTXTQuery(owner, 0)), dns.RcodeSuccess)
 	m.Authoritative = true
-	m.Compress = true
-	m.Answer = answer
+	m.Answer = testdns.RRs(answer)
 	return m
 }
 
@@ -304,15 +303,11 @@ func buildTruncMsg(owner string, answer []dns.RR) *dns.Msg {
 // loop and returns how many Answer RRs it retains for the same input, so the
 // binary-search result can be asserted identical to the reference algorithm.
 // It operates on a copy so the caller's message is left untouched.
-func dropOneLoopSurvivors(t *testing.T, m *dns.Msg, budget int) int {
+func dropOneLoopSurvivors(t *testing.T, m *dnsv2.Msg, budget int) int {
 	t.Helper()
 	ref := m.Copy()
 	for {
-		packed, err := ref.Pack()
-		if err != nil {
-			t.Fatalf("reference drop-one pack: %v", err)
-		}
-		if len(packed) <= budget {
+		if packedLen(t, ref) <= budget {
 			return len(ref.Answer)
 		}
 		if len(ref.Answer) == 0 {
@@ -349,12 +344,8 @@ func TestTruncateForUDP_LargeRRsetMatchesDropOneLoop(t *testing.T) {
 	m := buildTruncMsg(owner, answer)
 	truncateForUDP(m, budget)
 
-	packed, err := m.Pack()
-	if err != nil {
-		t.Fatalf("pack truncated msg: %v", err)
-	}
-	if len(packed) > budget {
-		t.Errorf("packed wire size %d bytes exceeds budget %d", len(packed), budget)
+	if got := packedLen(t, m); got > budget {
+		t.Errorf("packed wire size %d bytes exceeds budget %d", got, budget)
 	}
 	if !m.Truncated {
 		t.Error("expected TC=1 after dropping RRs to fit budget")
@@ -386,7 +377,7 @@ func TestTruncateForUDP_PackCallsAreLogarithmic(t *testing.T) {
 
 	orig := packMsg
 	var calls int
-	packMsg = func(msg *dns.Msg) ([]byte, error) {
+	packMsg = func(msg *dnsv2.Msg) error {
 		calls++
 		return orig(msg)
 	}
@@ -436,12 +427,16 @@ func TestTruncateForUDP_Boundaries(t *testing.T) {
 		if !m.Truncated {
 			t.Error("expected TC=1 when the only RR is dropped")
 		}
-		packed, err := m.Pack()
-		if err != nil {
-			t.Fatalf("pack header-only msg: %v", err)
+		if got := packedLen(t, m); got > budget {
+			t.Errorf("header-only wire size %d exceeds budget %d", got, budget)
 		}
-		if len(packed) > budget {
-			t.Errorf("header-only wire size %d exceeds budget %d", len(packed), budget)
+	})
+
+	t.Run("RRset beyond 64 KiB is truncated, not dropped", func(t *testing.T) {
+		m := buildTruncMsg(owner, makeTXTsAtOwner(owner, 1000, 100))
+		truncateForUDP(m, 1232)
+		if got := packedLen(t, m); got > 1232 || !m.Truncated || len(m.Answer) == 0 {
+			t.Errorf("size %d, TC %v, %d answers; want a truncated answer", got, m.Truncated, len(m.Answer))
 		}
 	})
 
@@ -930,23 +925,13 @@ func BenchmarkReplyWithAnswer_N48_Compressed(b *testing.B) {
 	answer := makeTXTsAtOwner(owner, 48, 43)
 
 	// Prime once to capture the wire size, then loop Pack in the hot path.
-	m := new(dns.Msg)
-	req := buildTXTQuery(owner, 4096)
-	m.SetReply(req)
-	m.Authoritative = true
-	m.Compress = true
-	m.Answer = answer
-
-	packed, err := m.Pack()
-	if err != nil {
-		b.Fatalf("prime Pack: %v", err)
-	}
-	b.Logf("n=48 compressed wire size: %d bytes", len(packed))
+	m := buildTruncMsg(owner, answer)
+	b.Logf("n=48 compressed wire size: %d bytes", packedLen(b, m))
 
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if _, err := m.Pack(); err != nil {
+		if err := dnsutil.PackMsg(m); err != nil {
 			b.Fatalf("Pack: %v", err)
 		}
 	}

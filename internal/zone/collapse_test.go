@@ -2,10 +2,11 @@ package zone
 
 import (
 	"fmt"
-	"net"
+	"net/netip"
 	"testing"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
+	"codeberg.org/miekg/dns/rdata"
 )
 
 // TTL-aware record constructors. newTestCNAME / newTestA in zone_test.go pin
@@ -13,22 +14,22 @@ import (
 
 func cnameTTL(owner, target string, ttl uint32) *dns.CNAME {
 	return &dns.CNAME{
-		Hdr:    dns.RR_Header{Name: owner, Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: ttl},
-		Target: target,
+		Hdr:   dns.Header{Name: owner, Class: dns.ClassINET, TTL: ttl},
+		CNAME: rdata.CNAME{Target: target},
 	}
 }
 
 func aTTL(owner, ip string, ttl uint32) *dns.A {
 	return &dns.A{
-		Hdr: dns.RR_Header{Name: owner, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: ttl},
-		A:   net.ParseIP(ip).To4(),
+		Hdr: dns.Header{Name: owner, Class: dns.ClassINET, TTL: ttl},
+		A:   rdata.A{Addr: netip.MustParseAddr(ip)},
 	}
 }
 
 func txtTTL(owner, text string, ttl uint32) *dns.TXT {
 	return &dns.TXT{
-		Hdr: dns.RR_Header{Name: owner, Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: ttl},
-		Txt: []string{text},
+		Hdr: dns.Header{Name: owner, Class: dns.ClassINET, TTL: ttl},
+		TXT: rdata.TXT{Txt: []string{text}},
 	}
 }
 
@@ -96,7 +97,7 @@ func TestCollapseCNAME_Records_ReturnsStoredSliceUnmodified(t *testing.T) {
 	if got := stored[0].Header().Name; got != "pool-a.example.com." {
 		t.Errorf("stored owner mutated to %q, want pool-a.example.com.", got)
 	}
-	if got := stored[0].Header().Ttl; got != 600 {
+	if got := stored[0].Header().TTL; got != 600 {
 		t.Errorf("stored TTL mutated to %d, want 600", got)
 	}
 }

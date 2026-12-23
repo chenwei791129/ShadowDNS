@@ -3,8 +3,9 @@ package alias
 import (
 	"strings"
 
+	"codeberg.org/miekg/dns"
+
 	"github.com/chenwei791129/ShadowDNS/internal/dnsutil"
-	"github.com/miekg/dns"
 )
 
 // RewriteQName transforms a query name from the backup zone's namespace into
@@ -124,7 +125,7 @@ func RewriteNameAnywhere(n, root, backup string) string {
 // of rewriteRDATALabels, because owner names are guaranteed to live in the
 // root zone's bailiwick.
 //
-// The input rr is NOT mutated; a copy is made (use dns.Copy from miekg/dns).
+// The input rr is NOT mutated; a copy is made (dns.RR.Clone).
 //
 // root and backup follow the case contract documented on RewriteName: root is
 // the lookup-fold, backup is operator-authored original case.
@@ -141,7 +142,7 @@ func RewriteRR(rr dns.RR, root, backup string, rewriteRDATALabels bool) dns.RR {
 		return nil
 	}
 
-	cp := dns.Copy(rr)
+	cp := rr.Clone()
 
 	cp.Header().Name = RewriteName(cp.Header().Name, root, backup)
 

@@ -14,6 +14,7 @@ import (
 	"github.com/miekg/dns"
 
 	"github.com/chenwei791129/ShadowDNS/internal/httpserver"
+	"github.com/chenwei791129/ShadowDNS/internal/testdns"
 )
 
 // doGET issues a DoH GET with the base64url-encoded query and returns the
@@ -225,13 +226,13 @@ func TestHandler_XForwardedForIgnored(t *testing.T) {
 func TestHandler_CacheControlBoundedByMinTTL(t *testing.T) {
 	// www -> app CNAME (TTL 300), app A (TTL 60): answer TTLs {300, 60}.
 	z := buildRootZone("example.com.")
-	z.AddRR(&dns.CNAME{
+	z.AddRR(testdns.RR(&dns.CNAME{
 		Hdr:    dns.RR_Header{Name: "www.example.com.", Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: 300},
 		Target: "app.example.com.",
-	})
-	z.AddRR(makeA("app.example.com.", "203.0.113.40", 60))
+	}))
+	z.AddRR(testdns.RR(makeA("app.example.com.", "203.0.113.40", 60)))
 	// zero-ttl name and an empty-answer name.
-	z.AddRR(makeA("zero.example.com.", "203.0.113.41", 0))
+	z.AddRR(testdns.RR(makeA("zero.example.com.", "203.0.113.41", 0)))
 	srv := newAnyViewServer(t, z)
 	h := newDoHHandler(t, srv)
 

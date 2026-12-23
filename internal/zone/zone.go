@@ -3,7 +3,7 @@ package zone
 import (
 	"strings"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
 
 	"github.com/chenwei791129/ShadowDNS/internal/dnsutil"
 )
@@ -68,7 +68,7 @@ func (s *qtypeStore) Each(fn func(qtype uint16, rrs []dns.RR)) {
 // Used by ParseFile internally; can also be used by tests.
 //
 // Deduplication invariant: an RRset never contains two RRs for which
-// dns.IsDuplicate is true (owner + type + RDATA equal, TTL excluded). When an
+// dnsutil.EqualRR is true (owner + type + RDATA equal, TTL excluded). When an
 // incoming RR matches one already stored at its (owner, qtype), the first-
 // stored occurrence (with its TTL) is kept and the later copy is discarded —
 // returning false. Distinct records (differing RDATA) are all retained. The
@@ -90,7 +90,7 @@ func (z *Zone) AddRR(rr dns.RR) bool {
 		z.Records = make(map[string]*qtypeStore)
 	}
 	key := strings.ToLower(rr.Header().Name)
-	qtype := rr.Header().Rrtype
+	qtype := dns.RRToType(rr)
 
 	stored := true
 	s, ok := z.Records[key]
@@ -130,12 +130,12 @@ func (z *Zone) AddRR(rr dns.RR) bool {
 }
 
 // containsDuplicate reports whether rrs already holds a record byte-identical
-// to rr per dns.IsDuplicate (owner + type + RDATA, TTL excluded). The scan is
+// to rr per dnsutil.EqualRR (owner + type + RDATA, TTL excluded). The scan is
 // bounded by the size of the single (owner, qtype) RRset, which is tiny in
 // practice; this is load-time work and never touches the query hot path.
 func containsDuplicate(rrs []dns.RR, rr dns.RR) bool {
 	for _, existing := range rrs {
-		if dns.IsDuplicate(existing, rr) {
+		if dnsutil.EqualRR(existing, rr) {
 			return true
 		}
 	}
@@ -167,7 +167,7 @@ func (z *Zone) LookupWildcard(qname string, qtype uint16) ([]dns.RR, bool) {
 	}
 
 	// An escaped dot ("\.") is a byte within a label, not a label boundary.
-	// Decide once per call: escaped names step via dns.NextLabel, whose walk
+	// Decide once per call: escaped names step via dnsutil.NextLabel, whose walk
 	// honors escaping and yields the parent by offset (name[off:], not a
 	// re-joined split), keeping parent byte-identical to the stored "*."+parent
 	// / parent map keys; the common backslash-free name keeps the byte scan.
@@ -180,7 +180,7 @@ func (z *Zone) LookupWildcard(qname string, qtype uint16) ([]dns.RR, bool) {
 	for {
 		var parent string
 		if escaped {
-			off, end := dns.NextLabel(name, 0)
+			off, end := dnsutil.NextLabel(name, 0)
 			if end {
 				break
 			}
@@ -343,7 +343,7 @@ func (z *Zone) FollowCNAME(dst []dns.RR, initial []dns.RR, qtype uint16) []dns.R
 func copyWithOwner(rrs []dns.RR, name string) []dns.RR {
 	result := make([]dns.RR, len(rrs))
 	for i, rr := range rrs {
-		cp := dns.Copy(rr)
+		cp := rr.Clone()
 		cp.Header().Name = name
 		result[i] = cp
 	}

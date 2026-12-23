@@ -3,17 +3,17 @@ package ratelimit
 import (
 	"testing"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
 )
 
 func answerA() []dns.RR {
-	return []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: "a.example.com.", Rrtype: dns.TypeA}}}
+	return []dns.RR{&dns.A{Hdr: dns.Header{Name: "a.example.com."}}}
 }
 
 func TestClassifyResponse(t *testing.T) {
 	tests := []struct {
 		name   string
-		rcode  int
+		rcode  uint16
 		answer []dns.RR
 		want   Category
 	}{

@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
 
 	"github.com/chenwei791129/ShadowDNS/internal/dnsutil"
 )
@@ -44,6 +44,9 @@ type lexeme struct {
 	DirectiveArg  string
 
 	RR dns.RR
+	// OwnerLine is the StartLine of the record that spells out RR's owner: this
+	// one, or an earlier one when the line starts with whitespace.
+	OwnerLine int
 }
 
 // lexFile reads path and returns the raw bytes, the split-into-lines view
@@ -68,6 +71,7 @@ func lexBytes(path string, data []byte, initialOrigin string, initialTTL uint32)
 	var out []lexeme
 	activeOrigin := initialOrigin
 	activeTTL := initialTTL
+	owner, ownerLine := "", 0 // of the previous RR, for records that omit it
 
 	i := 0
 	for i < len(lines) {
@@ -124,9 +128,19 @@ func lexBytes(path string, data []byte, initialOrigin string, initialTTL uint32)
 			rawLines = append(rawLines, lines[i])
 		}
 
-		rr, perr := parseRRWithContext(rawLines, activeOrigin, activeTTL)
+		prevOwner := ""
+		if len(trimmed) < len(line) {
+			prevOwner = owner
+		} else {
+			ownerLine = lineNo
+		}
+		rr, perr := parseRRWithContext(rawLines, prevOwner, activeOrigin, activeTTL)
 		if perr != nil {
 			return nil, nil, fmt.Errorf("prunebackup: %s:%d: parse RR: %w", path, start+1, perr)
+		}
+
+		if rr != nil {
+			owner = rr.Header().Name
 		}
 
 		out = append(out, lexeme{
@@ -135,6 +149,7 @@ func lexBytes(path string, data []byte, initialOrigin string, initialTTL uint32)
 			StartLine: start + 1,
 			EndLine:   i + 1,
 			RR:        rr,
+			OwnerLine: ownerLine,
 		})
 		i++
 	}
@@ -232,15 +247,15 @@ func countParens(line string) (opens, closes int) {
 	return
 }
 
-// parseRRWithContext feeds rawLines to miekg/dns.NewRR with active
+// parseRRWithContext feeds rawLines to a zone parser with active
 // $ORIGIN / $TTL prepended so relative owners and implicit TTLs resolve the
 // same way the server loader does.
 //
-// A ttl of 0 means "no $TTL has been set yet": no directive is injected and
-// miekg's own default (0) takes over, which matches the behaviour of a real
-// zone file that has not declared $TTL. An operator who literally wants a
-// 0-second TTL must rely on a per-RR TTL column.
-func parseRRWithContext(rawLines []string, origin string, ttl uint32) (dns.RR, error) {
+// A ttl of 0 means "no $TTL has been set yet": no directive is injected and the
+// parser's default applies. The prune rules ignore TTLs either way.
+//
+// prevOwner is the inherited owner when the record omits it, else empty.
+func parseRRWithContext(rawLines []string, prevOwner, origin string, ttl uint32) (dns.RR, error) {
 	var b strings.Builder
 	if origin != "" {
 		b.WriteString(directiveOrigin + " ")
@@ -250,9 +265,12 @@ func parseRRWithContext(rawLines []string, origin string, ttl uint32) (dns.RR, e
 	if ttl != 0 {
 		fmt.Fprintf(&b, "%s %d\n", directiveTTL, ttl)
 	}
+	b.WriteString(prevOwner)
 	for _, l := range rawLines {
 		b.WriteString(l)
 		b.WriteByte('\n')
 	}
-	return dns.NewRR(b.String())
+	zp := dns.NewZoneParser(strings.NewReader(b.String()), ".", "")
+	rr, _ := zp.Next()
+	return rr, zp.Err()
 }

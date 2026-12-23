@@ -9,6 +9,7 @@ import (
 	"github.com/miekg/dns"
 	"go.uber.org/zap"
 
+	"github.com/chenwei791129/ShadowDNS/internal/testdns"
 	"github.com/chenwei791129/ShadowDNS/internal/zone"
 )
 
@@ -30,10 +31,10 @@ func buildTestZone(origin string, extraRRs []dns.RR) *zone.Zone {
 		Expire:  604800,
 		Minttl:  300,
 	}
-	z.AddRR(soa)
+	z.AddRR(testdns.RR(soa))
 
 	for _, rr := range extraRRs {
-		z.AddRR(rr)
+		z.AddRR(testdns.RR(rr))
 	}
 	return z
 }
@@ -127,7 +128,7 @@ func TestHandleAXFR_TCP_StreamsSOARecordsSOA(t *testing.T) {
 
 	mux := dns.NewServeMux()
 	mux.HandleFunc(origin, func(w dns.ResponseWriter, req *dns.Msg) {
-		HandleAXFR(w, req, z, zap.NewNop())
+		HandleAXFR(testdns.Writer(w), testdns.Request(req), z, zap.NewNop())
 	})
 
 	addr, cleanup := startAXFRServer(t, mux)
@@ -166,7 +167,7 @@ func TestHandleAXFR_UDP_Refused(t *testing.T) {
 
 	mux := dns.NewServeMux()
 	mux.HandleFunc(origin, func(w dns.ResponseWriter, req *dns.Msg) {
-		HandleAXFR(w, req, z, zap.NewNop())
+		HandleAXFR(testdns.Writer(w), testdns.Request(req), z, zap.NewNop())
 	})
 
 	addr, cleanup := startAXFRServer(t, mux)
@@ -193,7 +194,7 @@ func TestHandleAXFR_NilZone_Refused(t *testing.T) {
 
 	mux := dns.NewServeMux()
 	mux.HandleFunc(origin, func(w dns.ResponseWriter, req *dns.Msg) {
-		HandleAXFR(w, req, nil, zap.NewNop())
+		HandleAXFR(testdns.Writer(w), testdns.Request(req), nil, zap.NewNop())
 	})
 
 	addr, cleanup := startAXFRServer(t, mux)
@@ -234,7 +235,7 @@ func TestHandleTransfer_IXFR_FallsBackToAXFR(t *testing.T) {
 
 	mux := dns.NewServeMux()
 	mux.HandleFunc(origin, func(w dns.ResponseWriter, req *dns.Msg) {
-		HandleAXFR(w, req, z, zap.NewNop())
+		HandleAXFR(testdns.Writer(w), testdns.Request(req), z, zap.NewNop())
 	})
 
 	addr, cleanup := startAXFRServer(t, mux)
@@ -279,36 +280,36 @@ func buildRootZone() *zone.Zone {
 	z := buildTestZone(origin, nil)
 
 	// A record (in-bailiwick owner).
-	z.AddRR(&dns.A{
+	z.AddRR(testdns.RR(&dns.A{
 		Hdr: dns.RR_Header{Name: "www." + origin, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
 		A:   net.ParseIP("1.2.3.4"),
-	})
+	}))
 	// CNAME in-bailiwick.
-	z.AddRR(&dns.CNAME{
+	z.AddRR(testdns.RR(&dns.CNAME{
 		Hdr:    dns.RR_Header{Name: "alias." + origin, Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: 300},
 		Target: "www." + origin,
-	})
+	}))
 	// CNAME external.
-	z.AddRR(&dns.CNAME{
+	z.AddRR(testdns.RR(&dns.CNAME{
 		Hdr:    dns.RR_Header{Name: "ext." + origin, Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: 300},
 		Target: "s3.amazonaws.com.",
-	})
+	}))
 	// NS (in-bailiwick).
-	z.AddRR(&dns.NS{
+	z.AddRR(testdns.RR(&dns.NS{
 		Hdr: dns.RR_Header{Name: origin, Rrtype: dns.TypeNS, Class: dns.ClassINET, Ttl: 3600},
 		Ns:  "ns1." + origin,
-	})
+	}))
 	// MX.
-	z.AddRR(&dns.MX{
+	z.AddRR(testdns.RR(&dns.MX{
 		Hdr:        dns.RR_Header{Name: origin, Rrtype: dns.TypeMX, Class: dns.ClassINET, Ttl: 3600},
 		Preference: 10,
 		Mx:         "mail." + origin,
-	})
+	}))
 	// TXT.
-	z.AddRR(&dns.TXT{
+	z.AddRR(testdns.RR(&dns.TXT{
 		Hdr: dns.RR_Header{Name: origin, Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: 300},
 		Txt: []string{"root-txt"},
-	})
+	}))
 	return z
 }
 
@@ -316,10 +317,10 @@ func buildBackupZoneWithTXTOverride() *zone.Zone {
 	backupOrigin := "backup.com."
 	z := &zone.Zone{Origin: backupOrigin}
 	// TXT override at the backup apex.
-	z.AddRR(&dns.TXT{
+	z.AddRR(testdns.RR(&dns.TXT{
 		Hdr: dns.RR_Header{Name: backupOrigin, Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: 300},
 		Txt: []string{"override-txt"},
-	})
+	}))
 	return z
 }
 
@@ -330,7 +331,7 @@ func TestHandleAliasAXFR_RewritesRecords(t *testing.T) {
 
 	mux := dns.NewServeMux()
 	mux.HandleFunc(backupOrigin, func(w dns.ResponseWriter, req *dns.Msg) {
-		HandleAliasAXFR(w, req, backupOrigin, backupOrigin, rootZone, backupZone, false, zap.NewNop())
+		HandleAliasAXFR(testdns.Writer(w), testdns.Request(req), backupOrigin, backupOrigin, rootZone, backupZone, false, zap.NewNop())
 	})
 
 	addr, cleanup := startAXFRServer(t, mux)
@@ -429,7 +430,7 @@ func TestHandleAliasAXFR_NilBackupZone_AllRootRecords(t *testing.T) {
 
 	mux := dns.NewServeMux()
 	mux.HandleFunc(backupOrigin, func(w dns.ResponseWriter, req *dns.Msg) {
-		HandleAliasAXFR(w, req, backupOrigin, backupOrigin, rootZone, nil, false, zap.NewNop()) // nil backup zone
+		HandleAliasAXFR(testdns.Writer(w), testdns.Request(req), backupOrigin, backupOrigin, rootZone, nil, false, zap.NewNop()) // nil backup zone
 	})
 
 	addr, cleanup := startAXFRServer(t, mux)
@@ -458,7 +459,7 @@ func TestHandleAliasAXFR_UDP_Refused(t *testing.T) {
 
 	mux := dns.NewServeMux()
 	mux.HandleFunc(backupOrigin, func(w dns.ResponseWriter, req *dns.Msg) {
-		HandleAliasAXFR(w, req, backupOrigin, backupOrigin, rootZone, nil, false, zap.NewNop())
+		HandleAliasAXFR(testdns.Writer(w), testdns.Request(req), backupOrigin, backupOrigin, rootZone, nil, false, zap.NewNop())
 	})
 
 	addr, cleanup := startAXFRServer(t, mux)
@@ -486,7 +487,7 @@ func TestHandleAliasAXFR_PreservesBackupCase(t *testing.T) {
 
 	mux := dns.NewServeMux()
 	mux.HandleFunc(backupOrigin, func(w dns.ResponseWriter, req *dns.Msg) {
-		HandleAliasAXFR(w, req, backupOrigin, backupOriginalCase, rootZone, nil, false, zap.NewNop())
+		HandleAliasAXFR(testdns.Writer(w), testdns.Request(req), backupOrigin, backupOriginalCase, rootZone, nil, false, zap.NewNop())
 	})
 
 	addr, cleanup := startAXFRServer(t, mux)
@@ -547,7 +548,7 @@ func TestHandleAliasAXFR_WithholdsUncoveredNameBearing(t *testing.T) {
 
 	mux := dns.NewServeMux()
 	mux.HandleFunc(backupOrigin, func(w dns.ResponseWriter, req *dns.Msg) {
-		HandleAliasAXFR(w, req, backupOrigin, backupOrigin, rootZone, nil, false, zap.NewNop())
+		HandleAliasAXFR(testdns.Writer(w), testdns.Request(req), backupOrigin, backupOrigin, rootZone, nil, false, zap.NewNop())
 	})
 
 	addr, cleanup := startAXFRServer(t, mux)

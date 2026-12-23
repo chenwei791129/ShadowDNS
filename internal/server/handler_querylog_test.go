@@ -9,7 +9,9 @@ import (
 	"github.com/miekg/dns"
 
 	"github.com/chenwei791129/ShadowDNS/internal/config"
+	"github.com/chenwei791129/ShadowDNS/internal/dnsutil"
 	"github.com/chenwei791129/ShadowDNS/internal/querylog"
+	"github.com/chenwei791129/ShadowDNS/internal/testdns"
 	"github.com/chenwei791129/ShadowDNS/internal/transfer"
 	"github.com/chenwei791129/ShadowDNS/internal/view"
 	"github.com/chenwei791129/ShadowDNS/internal/zone"
@@ -19,7 +21,7 @@ import (
 // Stubs for query-log tests
 // ---------------------------------------------------------------------------
 
-// tcpRecordingWriter is a dns.ResponseWriter stub that presents itself as a
+// tcpRecordingWriter is a dnsutil.ResponseWriter stub that presents itself as a
 // TCP connection (LocalAddr/RemoteAddr return *net.TCPAddr). It embeds the
 // existing UDP recordingWriter and overrides only the address methods.
 type tcpRecordingWriter struct {
@@ -119,7 +121,7 @@ func TestQueryLog_EmissionPoints(t *testing.T) {
 	subtests := []struct {
 		name       string
 		makeMsg    func() *dns.Msg
-		makeW      func() dns.ResponseWriter
+		makeW      func() dnsutil.ResponseWriter
 		useMatcher bool // when true, substitute noViewMatcher
 		wantLines  int
 		wantView   string // non-empty: assert "view <name>:" in the line
@@ -128,7 +130,7 @@ func TestQueryLog_EmissionPoints(t *testing.T) {
 		{
 			name:      "(a) in-view, in-zone query",
 			makeMsg:   func() *dns.Msg { return buildServeDNSRequest("www.example.com.", dns.TypeA, 0, dns.OpcodeQuery, 1) },
-			makeW:     func() dns.ResponseWriter { return udpW() },
+			makeW:     func() dnsutil.ResponseWriter { return udpW() },
 			wantLines: 1,
 			wantView:  "default",
 			wantQname: "www.example.com",
@@ -136,7 +138,7 @@ func TestQueryLog_EmissionPoints(t *testing.T) {
 		{
 			name:      "(b) in-view, out-of-zone query (REFUSED)",
 			makeMsg:   func() *dns.Msg { return buildServeDNSRequest("outside.example.net.", dns.TypeA, 0, dns.OpcodeQuery, 1) },
-			makeW:     func() dns.ResponseWriter { return udpW() },
+			makeW:     func() dnsutil.ResponseWriter { return udpW() },
 			wantLines: 1,
 			wantView:  "default",
 			wantQname: "outside.example.net",
@@ -144,7 +146,7 @@ func TestQueryLog_EmissionPoints(t *testing.T) {
 		{
 			name:       "(c) no-view client",
 			makeMsg:    func() *dns.Msg { return buildServeDNSRequest("www.example.com.", dns.TypeA, 0, dns.OpcodeQuery, 1) },
-			makeW:      func() dns.ResponseWriter { return udpW() },
+			makeW:      func() dnsutil.ResponseWriter { return udpW() },
 			useMatcher: true,
 			wantLines:  0,
 		},
@@ -153,19 +155,19 @@ func TestQueryLog_EmissionPoints(t *testing.T) {
 			makeMsg: func() *dns.Msg {
 				return buildServeDNSRequest("version.bind.", dns.TypeTXT, dns.ClassCHAOS, dns.OpcodeQuery, 1)
 			},
-			makeW:     func() dns.ResponseWriter { return udpW() },
+			makeW:     func() dnsutil.ResponseWriter { return udpW() },
 			wantLines: 0,
 		},
 		{
 			name:      "(e) FORMERR — zero questions",
 			makeMsg:   func() *dns.Msg { return buildServeDNSRequest("", 0, 0, dns.OpcodeQuery, 0) },
-			makeW:     func() dns.ResponseWriter { return udpW() },
+			makeW:     func() dnsutil.ResponseWriter { return udpW() },
 			wantLines: 0,
 		},
 		{
 			name:      "(f) NOTIMP — unsupported opcode",
 			makeMsg:   func() *dns.Msg { return buildServeDNSRequest("www.example.com.", dns.TypeA, 0, dns.OpcodeUpdate, 1) },
-			makeW:     func() dns.ResponseWriter { return udpW() },
+			makeW:     func() dnsutil.ResponseWriter { return udpW() },
 			wantLines: 0,
 		},
 	}
@@ -194,7 +196,7 @@ func TestQueryLog_EmissionPoints(t *testing.T) {
 			srv.QueryLog.Store(ql)
 
 			w := tc.makeW()
-			srv.ServeDNS(w, tc.makeMsg())
+			srv.Handle(w, testdns.Request(tc.makeMsg()))
 
 			got := countLines(&buf)
 			if got != tc.wantLines {
@@ -263,7 +265,7 @@ func TestQueryLog_Transfer(t *testing.T) {
 		srv.QueryLog.Store(ql)
 
 		w := &tcpRecordingWriter{}
-		srv.ServeDNS(w, makeAXFRReq())
+		srv.Handle(w, testdns.Request(makeAXFRReq()))
 
 		lines := buf.String()
 		got := countLines(&buf)
@@ -310,7 +312,7 @@ func TestQueryLog_Transfer(t *testing.T) {
 		srv.QueryLog.Store(ql)
 
 		w := &tcpRecordingWriter{}
-		srv.ServeDNS(w, makeAXFRReq())
+		srv.Handle(w, testdns.Request(makeAXFRReq()))
 
 		if got := countLines(&buf); got != 0 {
 			t.Errorf("ACL-refused AXFR: got %d log lines, want 0\nlog output: %q", got, buf.String())

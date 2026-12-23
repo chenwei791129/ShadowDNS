@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/miekg/dns"
+	dnsv1 "github.com/miekg/dns"
 )
 
 func TestCanonicalize(t *testing.T) {
@@ -131,7 +131,7 @@ func TestIsInZone_FastPathMatchesLabelAware(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.n+"|"+tc.zone, func(t *testing.T) {
 			fast := IsInZone(tc.n, tc.zone)
-			labelAware := dns.IsSubDomain(tc.zone, tc.n)
+			labelAware := dnsv1.IsSubDomain(tc.zone, tc.n)
 			if fast != labelAware {
 				t.Errorf("IsInZone(%q, %q)=%v disagrees with label-aware dns.IsSubDomain=%v", tc.n, tc.zone, fast, labelAware)
 			}

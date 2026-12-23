@@ -2,10 +2,11 @@ package zone
 
 import (
 	"fmt"
-	"net"
+	"net/netip"
 	"testing"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
+	"codeberg.org/miekg/dns/rdata"
 )
 
 func TestZone_LookupByOwner(t *testing.T) {
@@ -78,8 +79,8 @@ www IN A 1.2.3.4
 	if len(aRRs) != 1 {
 		t.Fatalf("expected 1 A record, got %d", len(aRRs))
 	}
-	if aRRs[0].Header().Ttl != 300 {
-		t.Errorf("TTL: got %d, want 300", aRRs[0].Header().Ttl)
+	if aRRs[0].Header().TTL != 300 {
+		t.Errorf("TTL: got %d, want 300", aRRs[0].Header().TTL)
 	}
 }
 
@@ -98,8 +99,8 @@ www 600 IN A 1.2.3.4
 	if len(aRRs) != 1 {
 		t.Fatalf("expected 1 A record, got %d", len(aRRs))
 	}
-	if aRRs[0].Header().Ttl != 600 {
-		t.Errorf("TTL: got %d, want 600 (per-record override)", aRRs[0].Header().Ttl)
+	if aRRs[0].Header().TTL != 600 {
+		t.Errorf("TTL: got %d, want 600 (per-record override)", aRRs[0].Header().TTL)
 	}
 }
 
@@ -114,8 +115,8 @@ func TestZone_LookupWildcard_SingleLevel(t *testing.T) {
 		Records: make(map[string]*qtypeStore),
 	}
 	z.AddRR(&dns.A{
-		Hdr: dns.RR_Header{Name: "*.example.com.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
-		A:   net.ParseIP("1.2.3.4").To4(),
+		Hdr: dns.Header{Name: "*.example.com.", Class: dns.ClassINET, TTL: 300},
+		A:   rdata.A{Addr: netip.MustParseAddr("1.2.3.4")},
 	})
 	z.AddRR(makeTestSOA("example.com."))
 
@@ -143,8 +144,8 @@ func TestZone_LookupWildcard_MultiLevel(t *testing.T) {
 		Records: make(map[string]*qtypeStore),
 	}
 	z.AddRR(&dns.A{
-		Hdr: dns.RR_Header{Name: "*.example.com.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
-		A:   net.ParseIP("1.2.3.4").To4(),
+		Hdr: dns.Header{Name: "*.example.com.", Class: dns.ClassINET, TTL: 300},
+		A:   rdata.A{Addr: netip.MustParseAddr("1.2.3.4")},
 	})
 	z.AddRR(makeTestSOA("example.com."))
 
@@ -166,12 +167,12 @@ func TestZone_LookupWildcard_ENTBlocking(t *testing.T) {
 		Records: make(map[string]*qtypeStore),
 	}
 	z.AddRR(&dns.A{
-		Hdr: dns.RR_Header{Name: "*.example.com.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
-		A:   net.ParseIP("1.2.3.4").To4(),
+		Hdr: dns.Header{Name: "*.example.com.", Class: dns.ClassINET, TTL: 300},
+		A:   rdata.A{Addr: netip.MustParseAddr("1.2.3.4")},
 	})
 	z.AddRR(&dns.TXT{
-		Hdr: dns.RR_Header{Name: "sub.example.com.", Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: 300},
-		Txt: []string{"exists"},
+		Hdr: dns.Header{Name: "sub.example.com.", Class: dns.ClassINET, TTL: 300},
+		TXT: rdata.TXT{Txt: []string{"exists"}},
 	})
 	z.AddRR(makeTestSOA("example.com."))
 
@@ -192,12 +193,12 @@ func TestZone_LookupWildcard_MoreSpecificWins(t *testing.T) {
 		Records: make(map[string]*qtypeStore),
 	}
 	z.AddRR(&dns.A{
-		Hdr: dns.RR_Header{Name: "*.example.com.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
-		A:   net.ParseIP("1.1.1.1").To4(),
+		Hdr: dns.Header{Name: "*.example.com.", Class: dns.ClassINET, TTL: 300},
+		A:   rdata.A{Addr: netip.MustParseAddr("1.1.1.1")},
 	})
 	z.AddRR(&dns.A{
-		Hdr: dns.RR_Header{Name: "*.sub.example.com.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
-		A:   net.ParseIP("2.2.2.2").To4(),
+		Hdr: dns.Header{Name: "*.sub.example.com.", Class: dns.ClassINET, TTL: 300},
+		A:   rdata.A{Addr: netip.MustParseAddr("2.2.2.2")},
 	})
 	z.AddRR(makeTestSOA("example.com."))
 
@@ -224,8 +225,8 @@ func TestZone_LookupWildcard_NoWildcard(t *testing.T) {
 		Records: make(map[string]*qtypeStore),
 	}
 	z.AddRR(&dns.A{
-		Hdr: dns.RR_Header{Name: "www.example.com.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
-		A:   net.ParseIP("1.2.3.4").To4(),
+		Hdr: dns.Header{Name: "www.example.com.", Class: dns.ClassINET, TTL: 300},
+		A:   rdata.A{Addr: netip.MustParseAddr("1.2.3.4")},
 	})
 	z.AddRR(makeTestSOA("example.com."))
 
@@ -245,8 +246,8 @@ func TestZone_LookupWildcard_QtypeMismatch_NODATA(t *testing.T) {
 		Records: make(map[string]*qtypeStore),
 	}
 	z.AddRR(&dns.A{
-		Hdr: dns.RR_Header{Name: "*.example.com.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
-		A:   net.ParseIP("1.2.3.4").To4(),
+		Hdr: dns.Header{Name: "*.example.com.", Class: dns.ClassINET, TTL: 300},
+		A:   rdata.A{Addr: netip.MustParseAddr("1.2.3.4")},
 	})
 	z.AddRR(makeTestSOA("example.com."))
 
@@ -267,8 +268,8 @@ func TestZone_LookupWildcard_BoundaryMismatch(t *testing.T) {
 		Records: make(map[string]*qtypeStore),
 	}
 	z.AddRR(&dns.A{
-		Hdr: dns.RR_Header{Name: "*.root.com.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
-		A:   net.ParseIP("1.2.3.4").To4(),
+		Hdr: dns.Header{Name: "*.root.com.", Class: dns.ClassINET, TTL: 300},
+		A:   rdata.A{Addr: netip.MustParseAddr("1.2.3.4")},
 	})
 	z.AddRR(makeTestSOA("root.com."))
 
@@ -305,12 +306,12 @@ func TestZone_LookupWildcard_EscapingBoundary(t *testing.T) {
 				Records: make(map[string]*qtypeStore),
 			}
 			z.AddRR(&dns.A{
-				Hdr: dns.RR_Header{Name: "*.example.com.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
-				A:   net.ParseIP("192.0.2.4").To4(),
+				Hdr: dns.Header{Name: "*.example.com.", Class: dns.ClassINET, TTL: 300},
+				A:   rdata.A{Addr: netip.MustParseAddr("192.0.2.4")},
 			})
 			z.AddRR(&dns.A{
-				Hdr: dns.RR_Header{Name: "*.a.example.com.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
-				A:   net.ParseIP("192.0.2.5").To4(),
+				Hdr: dns.Header{Name: "*.a.example.com.", Class: dns.ClassINET, TTL: 300},
+				A:   rdata.A{Addr: netip.MustParseAddr("192.0.2.5")},
 			})
 			z.AddRR(makeTestSOA("example.com."))
 
@@ -335,14 +336,16 @@ func TestZone_LookupWildcard_EscapingBoundary(t *testing.T) {
 // makeTestSOA builds a minimal SOA for zone test fixtures.
 func makeTestSOA(origin string) *dns.SOA {
 	return &dns.SOA{
-		Hdr:     dns.RR_Header{Name: origin, Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: 3600},
-		Ns:      "ns1." + origin,
-		Mbox:    "admin." + origin,
-		Serial:  1,
-		Refresh: 300,
-		Retry:   120,
-		Expire:  86400,
-		Minttl:  300,
+		Hdr: dns.Header{Name: origin, Class: dns.ClassINET, TTL: 3600},
+		SOA: rdata.SOA{
+			Ns:      "ns1." + origin,
+			Mbox:    "admin." + origin,
+			Serial:  1,
+			Refresh: 300,
+			Retry:   120,
+			Expire:  86400,
+			Minttl:  300,
+		},
 	}
 }
 
@@ -414,8 +417,8 @@ func TestQtypeStore_InlineToPromoted(t *testing.T) {
 	}
 
 	z.AddRR(&dns.AAAA{
-		Hdr:  dns.RR_Header{Name: "a.example.com.", Rrtype: dns.TypeAAAA, Class: dns.ClassINET, Ttl: 300},
-		AAAA: net.ParseIP("2001:db8::1"),
+		Hdr:  dns.Header{Name: "a.example.com.", Class: dns.ClassINET, TTL: 300},
+		AAAA: rdata.AAAA{Addr: netip.MustParseAddr("2001:db8::1")},
 	})
 
 	s = z.Records["a.example.com."]
@@ -442,8 +445,8 @@ func TestZone_LookupReturnsSharedBacking_Promoted(t *testing.T) {
 	}
 	z.AddRR(newTestA("b.example.com.", "192.0.2.1"))
 	z.AddRR(&dns.AAAA{
-		Hdr:  dns.RR_Header{Name: "b.example.com.", Rrtype: dns.TypeAAAA, Class: dns.ClassINET, Ttl: 300},
-		AAAA: net.ParseIP("2001:db8::1"),
+		Hdr:  dns.Header{Name: "b.example.com.", Class: dns.ClassINET, TTL: 300},
+		AAAA: rdata.AAAA{Addr: netip.MustParseAddr("2001:db8::1")},
 	})
 
 	s := z.Records["b.example.com."]
@@ -475,8 +478,8 @@ func TestZone_LookupSharedBackingAcrossPromotion(t *testing.T) {
 	beforeBase := &before[:cap(before)][0]
 
 	z.AddRR(&dns.AAAA{
-		Hdr:  dns.RR_Header{Name: "c.example.com.", Rrtype: dns.TypeAAAA, Class: dns.ClassINET, Ttl: 300},
-		AAAA: net.ParseIP("2001:db8::1"),
+		Hdr:  dns.Header{Name: "c.example.com.", Class: dns.ClassINET, TTL: 300},
+		AAAA: rdata.AAAA{Addr: netip.MustParseAddr("2001:db8::1")},
 	})
 
 	s := z.Records["c.example.com."]
@@ -523,15 +526,15 @@ func TestZone_LookupNoMatch_ReturnsEmptyLen(t *testing.T) {
 
 func newTestCNAME(owner, target string) *dns.CNAME {
 	return &dns.CNAME{
-		Hdr:    dns.RR_Header{Name: owner, Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: 300},
-		Target: target,
+		Hdr:   dns.Header{Name: owner, Class: dns.ClassINET, TTL: 300},
+		CNAME: rdata.CNAME{Target: target},
 	}
 }
 
 func newTestA(owner, ip string) *dns.A {
 	return &dns.A{
-		Hdr: dns.RR_Header{Name: owner, Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
-		A:   net.ParseIP(ip).To4(),
+		Hdr: dns.Header{Name: owner, Class: dns.ClassINET, TTL: 300},
+		A:   rdata.A{Addr: netip.MustParseAddr(ip)},
 	}
 }
 
@@ -694,12 +697,12 @@ func TestZone_AddRR_TTLExcludedFromIdentity(t *testing.T) {
 	z := &Zone{Origin: "example.com.", Records: make(map[string]*qtypeStore)}
 
 	first := &dns.A{
-		Hdr: dns.RR_Header{Name: "a.example.com.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
-		A:   net.ParseIP("192.0.2.1").To4(),
+		Hdr: dns.Header{Name: "a.example.com.", Class: dns.ClassINET, TTL: 300},
+		A:   rdata.A{Addr: netip.MustParseAddr("192.0.2.1")},
 	}
 	second := &dns.A{
-		Hdr: dns.RR_Header{Name: "a.example.com.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 60},
-		A:   net.ParseIP("192.0.2.1").To4(),
+		Hdr: dns.Header{Name: "a.example.com.", Class: dns.ClassINET, TTL: 60},
+		A:   rdata.A{Addr: netip.MustParseAddr("192.0.2.1")},
 	}
 
 	if stored := z.AddRR(first); !stored {
@@ -713,7 +716,7 @@ func TestZone_AddRR_TTLExcludedFromIdentity(t *testing.T) {
 	if len(rrs) != 1 {
 		t.Fatalf("RRset length: got %d, want 1", len(rrs))
 	}
-	if ttl := rrs[0].Header().Ttl; ttl != 300 {
+	if ttl := rrs[0].Header().TTL; ttl != 300 {
 		t.Errorf("retained TTL: got %d, want 300 (first occurrence)", ttl)
 	}
 }
@@ -726,8 +729,8 @@ func TestZone_AddRR_DuplicateCollapsedPromoted(t *testing.T) {
 
 	aaaa := func() *dns.AAAA {
 		return &dns.AAAA{
-			Hdr:  dns.RR_Header{Name: "a.example.com.", Rrtype: dns.TypeAAAA, Class: dns.ClassINET, Ttl: 300},
-			AAAA: net.ParseIP("2001:db8::1"),
+			Hdr:  dns.Header{Name: "a.example.com.", Class: dns.ClassINET, TTL: 300},
+			AAAA: rdata.AAAA{Addr: netip.MustParseAddr("2001:db8::1")},
 		}
 	}
 

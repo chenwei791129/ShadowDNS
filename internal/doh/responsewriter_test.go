@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"testing"
 
+	dnsv2 "codeberg.org/miekg/dns"
 	"github.com/miekg/dns"
 
 	"github.com/chenwei791129/ShadowDNS/internal/dnsutil"
+	"github.com/chenwei791129/ShadowDNS/internal/testdns"
 )
 
 // TestResponseWriter_Contract asserts the synthetic writer presents the HTTP
@@ -45,7 +47,7 @@ func TestResponseWriter_DrivesViewSelection(t *testing.T) {
 		w := newResponseWriter(tcpAddr(tc.clientIP), tcpAddr("203.0.113.10:443"))
 		req := new(dns.Msg)
 		req.SetQuestion("www.example.com.", dns.TypeA)
-		srv.ServeDNS(w, req)
+		srv.Handle(w, testdns.Request(req))
 
 		if w.msg == nil {
 			t.Fatalf("client %s: no response captured", tc.clientIP)
@@ -53,12 +55,12 @@ func TestResponseWriter_DrivesViewSelection(t *testing.T) {
 		if len(w.msg.Answer) != 1 {
 			t.Fatalf("client %s: got %d answers, want 1", tc.clientIP, len(w.msg.Answer))
 		}
-		a, ok := w.msg.Answer[0].(*dns.A)
+		a, ok := w.msg.Answer[0].(*dnsv2.A)
 		if !ok {
 			t.Fatalf("client %s: answer not A: %T", tc.clientIP, w.msg.Answer[0])
 		}
-		if a.A.String() != tc.wantIP {
-			t.Errorf("client %s: answer IP = %s, want %s", tc.clientIP, a.A.String(), tc.wantIP)
+		if a.Addr.String() != tc.wantIP {
+			t.Errorf("client %s: answer IP = %s, want %s", tc.clientIP, a.Addr.String(), tc.wantIP)
 		}
 	}
 }
@@ -71,16 +73,17 @@ func TestResponseWriter_CapturedBytesMatchPack(t *testing.T) {
 	w := newResponseWriter(tcpAddr("203.0.113.5:40000"), tcpAddr("203.0.113.10:443"))
 	req := new(dns.Msg)
 	req.SetQuestion("www.example.com.", dns.TypeA)
-	srv.ServeDNS(w, req)
+	srv.Handle(w, testdns.Request(req))
 
 	if w.msg == nil {
 		t.Fatal("no response captured")
 	}
-	want, err := w.msg.Pack()
-	if err != nil {
+	captured := bytes.Clone(w.packed)
+	if err := w.msg.Pack(); err != nil {
 		t.Fatalf("pack: %v", err)
 	}
-	if !bytes.Equal(w.packed, want) {
-		t.Errorf("captured bytes (%d) != message Pack (%d)", len(w.packed), len(want))
+	want := w.msg.Data[dnsv2.MsgPrefixSize:]
+	if !bytes.Equal(captured, want) {
+		t.Errorf("captured bytes (%d) != message Pack (%d)", len(captured), len(want))
 	}
 }

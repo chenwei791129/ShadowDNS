@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
 	dto "github.com/prometheus/client_model/go"
 )
 
@@ -133,7 +133,7 @@ func TestMetricsResponseWriter_WriteMsg_DelegatesToInner(t *testing.T) {
 
 func TestMetricsResponseWriter_WriteMsg_MapsRcodeNames(t *testing.T) {
 	tests := []struct {
-		rcode    int
+		rcode    uint16
 		expected string
 	}{
 		{dns.RcodeSuccess, "NOERROR"},
@@ -142,6 +142,7 @@ func TestMetricsResponseWriter_WriteMsg_MapsRcodeNames(t *testing.T) {
 		{dns.RcodeRefused, "REFUSED"},
 		{dns.RcodeFormatError, "FORMERR"},
 		{dns.RcodeNotImplemented, "NOTIMP"},
+		{dns.RcodeBadVers, "BADSIG"},
 	}
 
 	for _, tt := range tests {

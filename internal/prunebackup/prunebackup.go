@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
 	"go.uber.org/zap"
 
 	"github.com/chenwei791129/ShadowDNS/internal/alias"
@@ -92,7 +92,7 @@ func PlanPair(
 	for _, s := range backupMerged {
 		k := groupKey{
 			Owner: dnsutil.LookupKey(s.RR.Header().Name),
-			Rtype: s.RR.Header().Rrtype,
+			Rtype: dns.RRToType(s.RR),
 		}
 		groups[k] = append(groups[k], s)
 	}
@@ -138,10 +138,27 @@ func PlanPair(
 				StartLine: s.StartLine,
 				EndLine:   s.EndLine,
 				Owner:     s.RR.Header().Name,
-				Type:      dns.TypeToString[s.RR.Header().Rrtype],
-				Rdata:     strings.TrimPrefix(s.RR.String(), s.RR.Header().String()),
+				Type:      dns.TypeToString[k.Rtype],
+				Rdata:     s.RR.Data().String(),
 			})
 			deleteByFile[s.File] = append(deleteByFile[s.File], LineRange{Start: s.StartLine, End: s.EndLine})
+		}
+	}
+
+	// A retained record that inherits its owner from a deleted line would end up
+	// under whatever name precedes it in the rewritten file.
+	type fileLine struct {
+		file string
+		line int
+	}
+	deleted := map[fileLine]bool{}
+	for _, d := range plan.Deletions {
+		deleted[fileLine{d.File, d.StartLine}] = true
+	}
+	for _, s := range backupMerged {
+		if !deleted[fileLine{s.File, s.StartLine}] && deleted[fileLine{s.File, s.OwnerLine}] {
+			return nil, fmt.Errorf("prunebackup: %s:%d: record to keep omits its owner %s, which is on line %d to be deleted; write the owner out",
+				s.File, s.StartLine, s.RR.Header().Name, s.OwnerLine)
 		}
 	}
 

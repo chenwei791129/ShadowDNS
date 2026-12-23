@@ -7,7 +7,8 @@ import (
 	"net/netip"
 	"time"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
+	"codeberg.org/miekg/dns/rdata"
 
 	"github.com/chenwei791129/ShadowDNS/internal/alias"
 	"github.com/chenwei791129/ShadowDNS/internal/cookie"
@@ -21,20 +22,16 @@ import (
 
 // queryOpt is the result of the single per-query EDNS0 OPT parse. It feeds
 // response assembly, UDP payload sizing, and query-log extraction so the
-// hot path never iterates opt.Option more than once (design: single-parse).
+// hot path never iterates the options more than once (design: single-parse).
 type queryOpt struct {
 	present bool
 	version uint8
 	udpSize uint16
 	do      bool
-	// opt points at the request's OPT record; attachOPT reuses it for the
-	// response (the request is owned by this handler goroutine and is not
-	// read after response assembly), avoiding a per-response allocation.
-	opt *dns.OPT
 	// cookie points at the first COOKIE option in the OPT record (RFC 7873
 	// §5.2 first-wins); nil when absent. The Cookie field is hex-encoded by
-	// miekg/dns, so its raw byte length is len(Cookie)/2.
-	cookie *dns.EDNS0_COOKIE
+	// the DNS library, so its raw byte length is len(Cookie)/2.
+	cookie *dns.COOKIE
 	// respCookie is the hex-encoded full COOKIE option payload (client
 	// cookie echo + fresh RFC 9018 server cookie) to emit in the response.
 	// Empty when the query carried no valid COOKIE option.
@@ -43,10 +40,10 @@ type queryOpt struct {
 	// mirroring the COOKIE rule); nil when absent. It is always extracted
 	// regardless of the --ecs-enable state — whether it is used is the
 	// handler's decision, keeping this parse function configuration-free.
-	ecs *dns.EDNS0_SUBNET
+	ecs *dns.SUBNET
 	// respECS is the ECS option to emit in the response (echo of the query
 	// option with the scope set); nil when the response carries none.
-	respECS *dns.EDNS0_SUBNET
+	respECS *dns.SUBNET
 	// rrl points at this query's rate-limit response writer, or nil when rate
 	// limiting is disabled. It is captured when the writer is installed and
 	// assigned once qo exists, so replyWithAnswer can set a wildcard account
@@ -60,27 +57,27 @@ type queryOpt struct {
 }
 
 // parseQueryOpt extracts the EDNS0 OPT record fields from req in one pass.
-// It only touches req.Extra (never req.Question), so it is safe to call
+// It never touches req.Question, so it is safe to call
 // before the question-count check.
 func parseQueryOpt(req *dns.Msg) queryOpt {
-	opt := req.IsEdns0()
-	if opt == nil {
+	// The library folds the OPT record into the message header fields; a
+	// decoded OPT always leaves UDPSize at 512 or more, its absence at 0.
+	if req.UDPSize == 0 {
 		return queryOpt{}
 	}
 	qo := queryOpt{
 		present: true,
-		version: opt.Version(),
-		udpSize: opt.UDPSize(),
-		do:      opt.Do(),
-		opt:     opt,
+		version: req.Version,
+		udpSize: req.UDPSize,
+		do:      req.Security,
 	}
-	for _, o := range opt.Option {
+	for _, o := range req.Pseudo {
 		switch v := o.(type) {
-		case *dns.EDNS0_COOKIE:
+		case *dns.COOKIE:
 			if qo.cookie == nil {
 				qo.cookie = v
 			}
-		case *dns.EDNS0_SUBNET:
+		case *dns.SUBNET:
 			if qo.ecs == nil {
 				qo.ecs = v
 			}
@@ -96,44 +93,22 @@ func parseQueryOpt(req *dns.Msg) queryOpt {
 // size is deliberately not echoed.
 const ednsUDPSize = 1232
 
-// attachOPT appends the response OPT record (version 0, UDP payload size
-// 1232) when the query carried an OPT record, per RFC 6891. It is the single
-// assembly point for response EDNS content; extended rcodes (e.g. BADVERS)
-// rely on this OPT being present because miekg/dns Pack fails with
-// ErrExtendedRcode for Rcode > 15 without one.
+// attachOPT puts the response OPT record (version 0, UDP payload size 1232) on m
+// when the query carried one, per RFC 6891. It is the single assembly point for
+// response EDNS content. The library emits the OPT because UDPSize is set, and
+// encodes extended rcodes (e.g. BADVERS) in it. m comes from dnsutil.Reply, so
+// its other EDNS fields and options are already cleared.
 func attachOPT(m *dns.Msg, qo queryOpt) {
 	if !qo.present {
 		return
 	}
-	opt := qo.opt
-	if opt == nil {
-		// Cold path (panic recovery re-detects EDNS without the parse
-		// result): build a fresh OPT record.
-		opt = &dns.OPT{Hdr: dns.RR_Header{Name: ".", Rrtype: dns.TypeOPT}}
-	} else {
-		// Hot path: reuse the request's OPT record for the response.
-		// Dropping the client's options also discards the COOKIE option
-		// it sent — the response cookie is appended below from
-		// qo.respCookie. Hdr.Name is reset defensively: IsEdns0 matches
-		// on Rrtype only, so a client may have sent a non-root owner.
-		opt.Option = opt.Option[:0]
-		opt.Hdr.Name = "."
-	}
-	// Hdr.Ttl = 0 clears the client's version, DO bit, and any extended-
-	// rcode bits; Pack sets the response extended rcode itself via
-	// SetExtendedRcode.
-	opt.Hdr.Ttl = 0
-	opt.SetUDPSize(ednsUDPSize)
+	m.UDPSize = ednsUDPSize
 	if qo.respCookie != "" {
-		opt.Option = append(opt.Option, &dns.EDNS0_COOKIE{
-			Code:   dns.EDNS0COOKIE,
-			Cookie: qo.respCookie,
-		})
+		m.Pseudo = append(m.Pseudo, &dns.COOKIE{Cookie: qo.respCookie})
 	}
 	if qo.respECS != nil {
-		opt.Option = append(opt.Option, qo.respECS)
+		m.Pseudo = append(m.Pseudo, dnsutil.ECSOption(qo.respECS))
 	}
-	m.Extra = append(m.Extra, opt)
 }
 
 // protocolReporter is implemented by transport writers that know their own
@@ -147,7 +122,7 @@ type protocolReporter interface {
 
 // protoFromWriter resolves the metrics proto label: the writer's own transport
 // label when it reports one, else "udp"/"tcp" from the socket type.
-func protoFromWriter(w dns.ResponseWriter) string {
+func protoFromWriter(w dnsutil.ResponseWriter) string {
 	if pr, ok := w.(protocolReporter); ok {
 		return pr.Protocol()
 	}
@@ -157,8 +132,9 @@ func protoFromWriter(w dns.ResponseWriter) string {
 	return "tcp"
 }
 
-// ServeDNS implements dns.Handler. It is the entry point for every DNS query.
-func (s *Server) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
+// Handle answers one decoded UDP, TCP, or DoH query. The response is built
+// on req itself, so the caller must not use req afterwards.
+func (s *Server) Handle(w dnsutil.ResponseWriter, req *dns.Msg) {
 	var mw *metrics.ResponseWriter
 	var clientIP netip.Addr
 	viewLabel := "refused"
@@ -186,14 +162,15 @@ func (s *Server) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 		mw = metrics.NewResponseWriter(w, s.Metrics, "refused", time.Now())
 		w = mw
 
+		// Read before the response is built on req.
+		qtypeStr := "unknown"
+		if len(req.Question) == 1 {
+			if name, ok := dns.TypeToString[dns.RRToType(req.Question[0])]; ok {
+				qtypeStr = name
+			}
+		}
 		defer func() {
 			proto := protoFromWriter(realW)
-			qtypeStr := "unknown"
-			if len(req.Question) == 1 {
-				if name, ok := dns.TypeToString[req.Question[0].Qtype]; ok {
-					qtypeStr = name
-				}
-			}
 			s.Metrics.RecordRequest(proto, addrFamily(clientIP), qtypeStr, viewLabel)
 		}()
 	}
@@ -207,14 +184,12 @@ func (s *Server) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 			s.Logger.Sugar().Errorw("panic in DNS handler; recovering",
 				"panic", fmt.Sprintf("%v", r),
 			)
-			m := new(dns.Msg)
-			m.SetReply(req)
-			m.RecursionAvailable = false
-			m.Rcode = dns.RcodeServerFailure
 			// Cold path: the queryOpt parse result is not trusted after a
 			// panic, so re-detect EDNS in place (the one allowed exception
 			// to the single-parse rule).
-			attachOPT(m, queryOpt{present: req.IsEdns0() != nil})
+			present := req.UDPSize > 0
+			m := dnsutil.Reply(req, dns.RcodeServerFailure)
+			attachOPT(m, queryOpt{present: present})
 			_ = w.WriteMsg(m)
 		}
 	}()
@@ -256,7 +231,7 @@ func (s *Server) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 	}
 
 	// COOKIE option processing (RFC 7873 answer-only mode). The length check
-	// uses the raw byte count — miekg/dns stores the option as a hex string,
+	// uses the raw byte count — the DNS library stores the option as a hex string,
 	// so len(Cookie) is twice the raw length. Checking the hex length first
 	// avoids decoding malformed payloads, and only the 8-byte client cookie
 	// is ever decoded (the rest of a full cookie is a stale server cookie
@@ -273,7 +248,7 @@ func (s *Server) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 			return
 		}
 		if _, err := hex.Decode(cc[:], []byte(hexCookie[:cookie.ClientCookieLen*2])); err != nil {
-			// Non-hex payload cannot come off the wire (miekg/dns produced
+			// Non-hex payload cannot come off the wire (the library produced
 			// the hex encoding); treat in-process garbage as malformed too.
 			replyRcode(w, req, qo, dns.RcodeFormatError)
 			return
@@ -317,7 +292,7 @@ func (s *Server) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 			// Echo with SCOPE = SOURCE PREFIX-LENGTH (conservative RFC 7871
 			// compliance; narrower-scope cache fragmentation over any risk of
 			// caching a geo-specialized answer too widely).
-			qo.respECS = dnsutil.EchoECS(qo.ecs, qo.ecs.SourceNetmask)
+			qo.respECS = dnsutil.EchoECS(qo.ecs, qo.ecs.Netmask)
 		case dnsutil.ECSOptOut:
 			s.Metrics.RecordECS(ecsFamily, "opt_out")
 			// Client opt-out: view selection stays on the source IP; echo
@@ -337,14 +312,15 @@ func (s *Server) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 	q := req.Question[0]
 	// qname is the lookup-fold form (lowercase + trailing dot) used for all
 	// zone matching, alias detection, and zone Lookup calls.
-	// qnameOrig is the on-wire case from req.Question[0].Name and is the only
+	// qnameOrig is the on-wire case from the question name and is the only
 	// form fed into response assembly so the Question section, wildcard owner,
 	// and alias-rewrite output preserve the client-supplied case (RFC 4343 +
 	// DNS-0x20 echo).
-	qname := dnsutil.LookupKey(q.Name)
-	qnameOrig := q.Name
-	qtype := q.Qtype
-	qclass := q.Qclass
+	hdr := q.Header()
+	qnameOrig := hdr.Name
+	qname := dnsutil.LookupKey(qnameOrig)
+	qtype := dns.RRToType(q)
+	qclass := hdr.Class
 
 	// CHAOS class — refuse all to hide identity.
 	if qclass == dns.ClassCHAOS {
@@ -439,11 +415,11 @@ func (s *Server) ServeDNS(w dns.ResponseWriter, req *dns.Msg) {
 // handleRootQuery answers a query from a root (non-alias) zone.
 //
 // qname is the lookup-fold form used for zone matching and Lookup calls;
-// qnameOrig carries the on-wire case from req.Question[0].Name and is used
+// qnameOrig carries the on-wire case from the question name and is used
 // only when assembling response RRs (wildcard owner) and ephemeral TXT
 // synthesis.
 func (s *Server) handleRootQuery(
-	w dns.ResponseWriter,
+	w dnsutil.ResponseWriter,
 	req *dns.Msg,
 	viewName, qname, qnameOrig string,
 	qtype uint16,
@@ -546,7 +522,7 @@ func (s *Server) handleRootQuery(
 // three-outcome response. It returns true when it wrote a response; false
 // means collapsing is disabled and the caller continues on the legacy path.
 func (s *Server) collapseRootCNAME(
-	w dns.ResponseWriter,
+	w dnsutil.ResponseWriter,
 	req *dns.Msg,
 	qo queryOpt,
 	rootZone *zone.Zone,
@@ -562,21 +538,21 @@ func (s *Server) collapseRootCNAME(
 	res := rootZone.CollapseCNAME(initial, qtype)
 	switch res.Outcome {
 	case zone.CollapseRecords:
-		// Exactly one dns.Copy per terminal record: owner (on-wire qname
+		// Exactly one clone per terminal record: owner (on-wire qname
 		// case) and chain-minimum TTL are both written on the copy because
 		// res.RRs is the zone's stored slice.
 		answer := make([]dns.RR, len(res.RRs))
 		for i, rr := range res.RRs {
-			cp := dns.Copy(rr)
+			cp := rr.Clone()
 			cp.Header().Name = qnameOrig
-			cp.Header().Ttl = res.MinTTL
+			cp.Header().TTL = res.MinTTL
 			answer[i] = cp
 		}
 		replyWithAnswer(w, req, qo, answer)
 	case zone.CollapseTail:
 		replyWithAnswer(w, req, qo, []dns.RR{&dns.CNAME{
-			Hdr:    dns.RR_Header{Name: qnameOrig, Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: res.MinTTL},
-			Target: res.Target,
+			Hdr:   dns.Header{Name: qnameOrig, Class: dns.ClassINET, TTL: res.MinTTL},
+			CNAME: rdata.CNAME{Target: res.Target},
 		}})
 	default: // zone.CollapseNoData
 		// Short-circuit straight to the negative reply — never fall through
@@ -591,13 +567,13 @@ func (s *Server) collapseRootCNAME(
 // handleBackupQuery answers a query from a backup (alias) zone.
 //
 // qname is the lookup-fold form used for zone matching and the in-bailiwick
-// rewrite; qnameOrig carries the on-wire case from req.Question[0].Name and
+// rewrite; qnameOrig carries the on-wire case from the question name and
 // is fed into alias.Resolve* and the ephemeral-TXT synthesis path so the
 // response owner / RDATA preserves client-supplied case (RFC 4343 + DNS-0x20
 // echo). The alias.Resolve* entry points fold qnameOrig internally via
 // dnsutil.LookupKey for matching.
 func (s *Server) handleBackupQuery(
-	w dns.ResponseWriter,
+	w dnsutil.ResponseWriter,
 	req *dns.Msg,
 	viewName, qname, qnameOrig string,
 	qtype uint16,
@@ -765,7 +741,7 @@ const EphemeralResponseTTL uint32 = 0
 //
 // qname is the lookup-fold form used to query the Store (which is keyed by
 // dnsutil.LookupKey, matching the API's path-parameter normalization).
-// qnameOrig is the on-wire case from req.Question[0].Name and is written
+// qnameOrig is the on-wire case from the question name and is written
 // verbatim into the synthesized RR Hdr.Name so the response owner echoes
 // the client-supplied case.
 func (s *Server) lookupEphemeralTXT(qname, qnameOrig string, qtype uint16) []dns.RR {
@@ -779,13 +755,8 @@ func (s *Server) lookupEphemeralTXT(qname, qnameOrig string, qtype uint16) []dns
 	answers := make([]dns.RR, 0, len(recs))
 	for _, rec := range recs {
 		answers = append(answers, &dns.TXT{
-			Hdr: dns.RR_Header{
-				Name:   qnameOrig,
-				Rrtype: dns.TypeTXT,
-				Class:  dns.ClassINET,
-				Ttl:    EphemeralResponseTTL,
-			},
-			Txt: []string{rec.Value},
+			Hdr: dns.Header{Name: qnameOrig, Class: dns.ClassINET, TTL: EphemeralResponseTTL},
+			TXT: rdata.TXT{Txt: []string{rec.Value}},
 		})
 	}
 	return answers
@@ -798,9 +769,9 @@ func (s *Server) lookupEphemeralTXT(qname, qnameOrig string, qtype uint16) []dns
 // NODATA:   the name exists but has no records of the requested type → RCODE=NOERROR.
 //
 // soaRR is the pre-computed authority SOA (root or backup). May be nil.
-// The authority SOA TTL is capped to min(SOA.Hdr.Ttl, SOA.Minttl) per RFC 2308.
+// The authority SOA TTL is capped to min(SOA.Hdr.TTL, SOA.Minttl) per RFC 2308.
 func (s *Server) negativeReply(
-	w dns.ResponseWriter,
+	w dnsutil.ResponseWriter,
 	req *dns.Msg,
 	qo queryOpt,
 	rootZone *zone.Zone,
@@ -810,7 +781,7 @@ func (s *Server) negativeReply(
 	soaRR *dns.SOA,
 ) {
 	// Determine NXDOMAIN vs NODATA.
-	rcode := dns.RcodeNameError // NXDOMAIN by default
+	rcode := uint16(dns.RcodeNameError) // NXDOMAIN by default
 
 	if match.IsBackup {
 		// For backup: check whether any record exists at qname (in backup override or root).
@@ -832,11 +803,8 @@ func (s *Server) negativeReply(
 		authSOA = cappedSOA(soaRR)
 	}
 
-	m := new(dns.Msg)
-	m.SetReply(req)
-	m.RecursionAvailable = false
+	m := dnsutil.Reply(req, rcode)
 	m.Authoritative = true
-	m.Rcode = rcode
 
 	if authSOA != nil {
 		m.Ns = []dns.RR{authSOA}
@@ -874,7 +842,7 @@ func backupZoneHasName(backupZone *zone.Zone, rootZone *zone.Zone, match alias.M
 // to the transfer subsystem. qname is the already-lowercased query name from
 // ServeDNS; qo is the per-query OPT parse result threaded through so
 // pre-transfer error responses can echo OPT.
-func (s *Server) handleTransfer(w dns.ResponseWriter, req *dns.Msg, qname string, qo queryOpt, st *ServerState) {
+func (s *Server) handleTransfer(w dnsutil.ResponseWriter, req *dns.Msg, qname string, qo queryOpt, st *ServerState) {
 	// Extract source IP for ACL check.
 	srcIP, err := addrFromRemote(w)
 	if err != nil {
@@ -915,7 +883,7 @@ func (s *Server) handleTransfer(w dns.ResponseWriter, req *dns.Msg, qname string
 	// (the existing ACL-before-view ordering is preserved; we do not reorder).
 	if ql := s.QueryLog.Load(); ql != nil {
 		q := req.Question[0]
-		ql.Log(buildQueryEntry(w, req, q.Name, viewName, qo))
+		ql.Log(buildQueryEntry(w, req, q.Header().Name, viewName, qo))
 	}
 
 	origins := st.ZoneOrigins[viewName]
@@ -946,24 +914,24 @@ func (s *Server) handleTransfer(w dns.ResponseWriter, req *dns.Msg, qname string
 
 // rewriteWildcardOwner returns copies of the given RRs with the owner name
 // set to qnameOrig. Used to synthesize wildcard responses per RFC 4592 §2.2.
-// qnameOrig MUST be the on-wire case from req.Question[0].Name: wildcards
+// qnameOrig MUST be the on-wire case from the question name: wildcards
 // never have a stored owner, so qname case is the only available source.
 func rewriteWildcardOwner(rrs []dns.RR, qnameOrig string) []dns.RR {
 	result := make([]dns.RR, len(rrs))
 	for i, rr := range rrs {
-		cp := dns.Copy(rr)
+		cp := rr.Clone()
 		cp.Header().Name = qnameOrig
 		result[i] = cp
 	}
 	return result
 }
 
-// cappedSOA returns a copy of soa with Hdr.Ttl set to min(Hdr.Ttl, Minttl)
+// cappedSOA returns a copy of soa with Hdr.TTL set to min(Hdr.TTL, Minttl)
 // per RFC 2308 §3.
 func cappedSOA(soa *dns.SOA) *dns.SOA {
 	cp := *soa // shallow copy is fine; no pointer fields need deep copy for SOA
-	if cp.Hdr.Ttl > cp.Minttl {
-		cp.Hdr.Ttl = cp.Minttl
+	if cp.Hdr.TTL > cp.Minttl {
+		cp.Hdr.TTL = cp.Minttl
 	}
 	return &cp
 }
@@ -971,13 +939,13 @@ func cappedSOA(soa *dns.SOA) *dns.SOA {
 // addrFromRemote extracts the client netip.Addr from the ResponseWriter.
 //
 // Type-switching on the concrete *net.UDPAddr / *net.TCPAddr returned by
-// miekg/dns skips addr.String() + SplitHostPort + ParseAddr (~3 short-lived
+// the listeners skips addr.String() + SplitHostPort + ParseAddr (~3 short-lived
 // allocs per query). Unmap() canonicalizes 16-byte v4-mapped slices into
 // 4-byte v4 form, keeping byte-equivalence with the legacy path so view
 // matchers (== / Prefix.Contains) behave identically. The default arm
 // preserves the legacy string path for unknown net.Addr implementations
 // (test stubs, future PacketConn variants).
-func addrFromRemote(w dns.ResponseWriter) (netip.Addr, error) {
+func addrFromRemote(w dnsutil.ResponseWriter) (netip.Addr, error) {
 	addr := w.RemoteAddr()
 	if addr == nil {
 		return netip.Addr{}, fmt.Errorf("nil remote addr")
@@ -1011,12 +979,8 @@ func addrFromRemote(w dns.ResponseWriter) (netip.Addr, error) {
 
 // replyRcode sends a response with the given RCODE and no payload beyond the
 // OPT echo. RA is always false; AA is false for error responses.
-func replyRcode(w dns.ResponseWriter, req *dns.Msg, qo queryOpt, rcode int) {
-	m := new(dns.Msg)
-	m.SetReply(req)
-	m.RecursionAvailable = false
-	m.Authoritative = false
-	m.Rcode = rcode
+func replyRcode(w dnsutil.ResponseWriter, req *dns.Msg, qo queryOpt, rcode uint16) {
+	m := dnsutil.Reply(req, rcode)
 	attachOPT(m, qo)
 	_ = w.WriteMsg(m)
 }
@@ -1028,15 +992,10 @@ func replyRcode(w dns.ResponseWriter, req *dns.Msg, qo queryOpt, rcode int) {
 // trailing Answer RRs and sets TC=1 when the response would overflow; the
 // OPT record is attached before truncation so it counts toward the budget
 // and is never dropped (RFC 6891).
-func replyWithAnswer(w dns.ResponseWriter, req *dns.Msg, qo queryOpt, answer []dns.RR) {
-	m := new(dns.Msg)
-	m.SetReply(req)
-	m.RecursionAvailable = false
+func replyWithAnswer(w dnsutil.ResponseWriter, req *dns.Msg, qo queryOpt, answer []dns.RR) {
+	m := dnsutil.Reply(req, dns.RcodeSuccess)
 	m.Authoritative = true
-	m.Rcode = dns.RcodeSuccess
 	m.Answer = answer
-	// Must be set before any Pack() so truncateForUDP measures compressed size.
-	m.Compress = true
 	attachOPT(m, qo)
 
 	if dnsutil.IsUDP(w) {
@@ -1056,9 +1015,9 @@ func replyWithAnswer(w dns.ResponseWriter, req *dns.Msg, qo queryOpt, answer []d
 
 // packMsg is the wire-size oracle used by truncateForUDP. It is a package
 // variable solely so tests can count Pack invocations and lock in the
-// logarithmic Pack-call bound; production always uses (*dns.Msg).Pack. The
-// indirection is a single pointer call, negligible beside Pack's serialization.
-var packMsg = (*dns.Msg).Pack
+// logarithmic Pack-call bound; production always uses dnsutil.PackMsg. The
+// indirection is a single pointer call, negligible beside the serialization.
+var packMsg = dnsutil.PackMsg
 
 // truncateForUDP mutates m so it Packs to no more than budget bytes. It keeps
 // the longest leading prefix of m.Answer that still fits and drops the trailing
@@ -1072,9 +1031,10 @@ var packMsg = (*dns.Msg).Pack
 // calls rather than O(N). Pack() is the only trusted wire-size oracle (it
 // accounts for compression); sizes are never estimated.
 //
-// The caller owns m.Compress; this function honours whatever setting m carries.
-// The OPT record, if present, is attached by the caller before entry and is
-// never dropped (RFC 6891). A Pack failure leaves m fully unchanged — both
+// On success without truncation m.Data holds the packed message, which the
+// transport writes as is; in every other case m.Data is left empty so the
+// transport packs m itself. The OPT record, if present, is attached by the
+// caller before entry and is never dropped (RFC 6891). A Pack failure leaves m fully unchanged — both
 // m.Answer and m.Truncated are restored to their entry values — and returns, so
 // the subsequent WriteMsg call surfaces the same error through the normal path.
 // See RFC 6891 §6.2.5 for the requestor-advertised UDP payload size contract.
@@ -1084,11 +1044,21 @@ func truncateForUDP(m *dns.Msg, budget int) {
 
 	// Measure the full answer first. If it already fits, drop nothing and leave
 	// TC as it was; if Pack fails, leave m unchanged.
-	packed, err := packMsg(m)
+	fits := func() (bool, error) {
+		if err := packMsg(m); err != nil {
+			if m.Len() >= dns.MaxMsgSize {
+				return false, nil // too large for any DNS message
+			}
+			return false, err
+		}
+		return wireLen(m) <= budget, nil
+	}
+	ok, err := fits()
 	if err != nil {
+		m.Data = m.Data[:0]
 		return
 	}
-	if len(packed) <= budget {
+	if ok {
 		return
 	}
 
@@ -1100,13 +1070,14 @@ func truncateForUDP(m *dns.Msg, budget int) {
 	for lo+1 < hi {
 		mid := (lo + hi) / 2
 		m.Answer = origAnswer[:mid]
-		packed, err := packMsg(m)
+		ok, err := fits()
 		if err != nil {
+			m.Data = m.Data[:0]
 			m.Answer = origAnswer
 			m.Truncated = origTC
 			return
 		}
-		if len(packed) <= budget {
+		if ok {
 			lo = mid
 		} else {
 			hi = mid
@@ -1119,7 +1090,11 @@ func truncateForUDP(m *dns.Msg, budget int) {
 	// dropped here (lo < len(origAnswer)), so TC is always set.
 	m.Answer = origAnswer[:lo]
 	m.Truncated = true
+	m.Data = m.Data[:0]
 }
+
+// wireLen is the size of the packed message without its TCP length prefix.
+func wireLen(m *dns.Msg) int { return len(m.Data) - dns.MsgPrefixSize }
 
 // udpMaxSize returns the maximum UDP payload size for the response.
 // If the request carried an EDNS0 OPT record, its advertised size is used;
@@ -1160,7 +1135,7 @@ func addrFamily(ip netip.Addr) string {
 }
 
 // addrPortFromNetAddr extracts a canonical (unmapped) AddrPort from the
-// concrete *net.TCPAddr / *net.UDPAddr types returned by miekg/dns without
+// concrete *net.TCPAddr / *net.UDPAddr types without
 // any per-query heap allocation, mirroring the rationale of addrFromRemote.
 // Unmap() canonicalizes v4-mapped IPv6 slices to plain IPv4, matching BIND9
 // output (which prints plain IPv4). isTCP reports the transport implied by
@@ -1180,7 +1155,7 @@ func addrPortFromNetAddr(addr net.Addr) (ap netip.AddrPort, isTCP, ok bool) {
 // buildQueryEntry constructs a querylog.Entry from the current request, the
 // resolved view name, and the per-query OPT parse result. Called only when
 // s.QueryLog != nil (guarded by caller).
-func buildQueryEntry(w dns.ResponseWriter, req *dns.Msg, qnameOrig, viewName string, qo queryOpt) querylog.Entry {
+func buildQueryEntry(w dnsutil.ResponseWriter, req *dns.Msg, qnameOrig, viewName string, qo queryOpt) querylog.Entry {
 	// Transport is decided solely by the remote address type.
 	clientAddr, isTCP, ok := addrPortFromNetAddr(w.RemoteAddr())
 	if !ok {
@@ -1201,8 +1176,8 @@ func buildQueryEntry(w dns.ResponseWriter, req *dns.Msg, qnameOrig, viewName str
 	return querylog.Entry{
 		ClientAddr:    clientAddr,
 		Qname:         qnameOrig,
-		Qclass:        q.Qclass,
-		Qtype:         q.Qtype,
+		Qclass:        q.Header().Class,
+		Qtype:         dns.RRToType(q),
 		ViewName:      viewName,
 		RD:            req.RecursionDesired,
 		DO:            qo.do,

@@ -224,3 +224,31 @@ func keysOf(m map[string][]byte) []string {
 	}
 	return out
 }
+
+// TestPlanPair_OmittedOwner covers records that inherit the owner of the previous
+// line: they are judged under that owner, and a plan that would delete the owner's
+// line but keep an inheriting record is refused.
+func TestPlanPair_OmittedOwner(t *testing.T) {
+	dir := t.TempDir()
+	const head = "$TTL 600\n@ IN SOA ns1 admin 1 2 3 4 5\n\tIN NS ns1\n"
+	rootFile := writeFile(t, dir, "root.fwd", head+"www IN A 192.0.2.1\n")
+
+	plan, err := PlanPair(writeFile(t, dir, "ok.fwd", head+"www IN A 192.0.2.1\n    IN AAAA 2001:db8::1\n"),
+		rootFile, "v", "backup.example.", "example.com.", dir, zap.NewNop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, d := range plan.Deletions {
+		got = append(got, d.Type+" "+d.Owner)
+	}
+	if want := "A www.backup.example.,AAAA www.backup.example."; strings.Join(got, ",") != want {
+		t.Errorf("deletions = %v, want %s (the apex NS must be kept)", got, want)
+	}
+
+	_, err = PlanPair(writeFile(t, dir, "bad.fwd", head+"www IN A 192.0.2.1\n    IN TXT keep\n"),
+		rootFile, "v", "backup.example.", "example.com.", dir, zap.NewNop())
+	if err == nil || !strings.Contains(err.Error(), "bad.fwd:5") {
+		t.Errorf("err = %v, want a refusal naming line 5", err)
+	}
+}

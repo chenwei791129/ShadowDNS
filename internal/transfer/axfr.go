@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
 	"go.uber.org/zap"
 
 	"github.com/chenwei791129/ShadowDNS/internal/alias"
@@ -21,7 +21,7 @@ import (
 //   - Otherwise streams SOA → all records → SOA over TCP
 //
 // MUST NOT panic on any input.
-func HandleAXFR(w dns.ResponseWriter, req *dns.Msg, z *zone.Zone, logger *zap.Logger) {
+func HandleAXFR(w dnsutil.ResponseWriter, req *dns.Msg, z *zone.Zone, logger *zap.Logger) {
 	// Network guard: AXFR over UDP is always REFUSED.
 	if dnsutil.IsUDP(w) {
 		replyRefused(w, req)
@@ -35,8 +35,7 @@ func HandleAXFR(w dns.ResponseWriter, req *dns.Msg, z *zone.Zone, logger *zap.Lo
 	}
 
 	// SOA guard: a zone with no apex SOA cannot be transferred. Streaming a nil
-	// SOA would dereference a nil pointer while packing inside the transfer
-	// goroutine (a fault no per-query recover covers), so refuse instead.
+	// SOA would dereference a nil pointer while packing, so refuse instead.
 	if z.SOA == nil {
 		replyRefused(w, req)
 		return
@@ -68,7 +67,7 @@ func HandleAXFR(w dns.ResponseWriter, req *dns.Msg, z *zone.Zone, logger *zap.Lo
 //     is available.
 //
 // MUST NOT panic on any input.
-func HandleAliasAXFR(w dns.ResponseWriter, req *dns.Msg, backupOrigin, backupOriginalCase string, rootZone *zone.Zone, backupZone *zone.Zone, rewriteRDATALabels bool, logger *zap.Logger) {
+func HandleAliasAXFR(w dnsutil.ResponseWriter, req *dns.Msg, backupOrigin, backupOriginalCase string, rootZone *zone.Zone, backupZone *zone.Zone, rewriteRDATALabels bool, logger *zap.Logger) {
 	// Network guard: AXFR over UDP is always REFUSED.
 	if dnsutil.IsUDP(w) {
 		replyRefused(w, req)
@@ -188,57 +187,37 @@ func buildAliasRecords(rootZone, backupZone *zone.Zone, rootOrigin, backupOrigin
 	return result, withheld
 }
 
-// streamAXFR sends the full AXFR envelope sequence: SOA → records → SOA.
-func streamAXFR(w dns.ResponseWriter, req *dns.Msg, soa *dns.SOA, records []dns.RR, logger *zap.Logger) {
+// streamAXFR sends the AXFR message sequence: SOA → records → SOA. It stops at the
+// first write error. A panic while packing is recovered here so that it is logged
+// as a transfer failure and never answered with a SERVFAIL mid-stream.
+func streamAXFR(w dnsutil.ResponseWriter, req *dns.Msg, soa *dns.SOA, records []dns.RR, logger *zap.Logger) {
 	if logger == nil {
 		logger = zap.NewNop()
 	}
-	tr := new(dns.Transfer)
-
-	// Build the full envelope sequence up front: SOA → records → SOA. Holding
-	// the envelopes in a slice lets us size the channel buffer to exactly the
-	// number of sends, so the buffer invariant stays correct even if the
-	// sequence ever grows (e.g. chunking a large zone into multiple envelopes).
-	envelopes := []*dns.Envelope{{RR: []dns.RR{soa}}}
-	if len(records) > 0 {
-		envelopes = append(envelopes, &dns.Envelope{RR: records})
-	}
-	envelopes = append(envelopes, &dns.Envelope{RR: []dns.RR{soa}})
-
-	// Buffer the channel to cover every send. dns.Transfer.Out returns on the
-	// first write error to the peer and does NOT drain the channel; with an
-	// unbuffered channel the producer's subsequent sends would block forever
-	// once the consumer goroutine has exited, stranding the goroutine and the
-	// referenced zone-record slice for the process lifetime. Sizing the buffer
-	// to cover all sends lets every send complete even with no live receiver, so
-	// the producer always reaches close(ch) and the goroutine is joined.
-	ch := make(chan *dns.Envelope, len(envelopes))
-
-	// Buffered so the transfer goroutine can always send its result and exit,
-	// even if the producer never reads it (defense in depth).
-	errCh := make(chan error, 1)
-	go func() {
-		// Recover any panic raised while packing/writing an envelope so a single
-		// failed transfer cannot crash the process; the rest of the server keeps
-		// serving. The recovered failure is surfaced as an error on errCh.
+	err := func() (err error) {
 		defer func() {
 			if r := recover(); r != nil {
-				errCh <- fmt.Errorf("panic during AXFR transfer: %v", r)
+				err = fmt.Errorf("panic during AXFR transfer: %v", r)
 			}
 		}()
-		errCh <- tr.Out(w, req, ch)
+		reply := dnsutil.Reply(req, dns.RcodeSuccess)
+		reply.Authoritative = true
+		for _, rrs := range [][]dns.RR{{soa}, records, {soa}} {
+			if len(rrs) == 0 {
+				continue
+			}
+			// The write hands the buffer back to the server, so every message
+			// needs its own.
+			m := reply.Copy()
+			m.Data = nil
+			m.Answer = rrs
+			if err := w.WriteMsg(m); err != nil {
+				return err
+			}
+		}
+		return nil
 	}()
-
-	// Stream every envelope; the buffer guarantees no send blocks even if the
-	// consumer has already exited on a write error.
-	for _, env := range envelopes {
-		ch <- env
-	}
-
-	close(ch)
-
-	// Join on the transfer goroutine and log any failure (peer abort or panic).
-	if err := <-errCh; err != nil {
+	if err != nil {
 		logger.Sugar().Warnw("AXFR stream error",
 			"zone", soa.Hdr.Name,
 			"err", err.Error(),
@@ -267,11 +246,6 @@ func collectNonSOA(z *zone.Zone) []dns.RR {
 }
 
 // replyRefused sends an RCODE=REFUSED response.
-func replyRefused(w dns.ResponseWriter, req *dns.Msg) {
-	m := new(dns.Msg)
-	m.SetReply(req)
-	m.RecursionAvailable = false
-	m.Authoritative = false
-	m.Rcode = dns.RcodeRefused
-	_ = w.WriteMsg(m)
+func replyRefused(w dnsutil.ResponseWriter, req *dns.Msg) {
+	_ = w.WriteMsg(dnsutil.Reply(req, dns.RcodeRefused))
 }

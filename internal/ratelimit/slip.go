@@ -1,6 +1,6 @@
 package ratelimit
 
-import "github.com/miekg/dns"
+import "codeberg.org/miekg/dns"
 
 // slipAction maps the slip parameter and an account's 1-based over-limit
 // counter to the enforcement action:
@@ -22,23 +22,11 @@ func slipAction(slip int, count uint32) Action {
 }
 
 // truncateResponse rewrites m in place into a minimal TC=1 truncation: the
-// answer, authority, and additional sections are cleared except for the OPT
-// record echo, the TC bit is set, and the rcode and question section are
+// answer, authority, and additional sections are cleared, but the OPT echo
+// is kept in the header fields and pseudo section. The rcode and question are
 // preserved so a legitimate resolver retries the same query over TCP.
 func truncateResponse(m *dns.Msg) {
-	var opt *dns.OPT
-	for _, rr := range m.Extra {
-		if o, ok := rr.(*dns.OPT); ok {
-			opt = o
-			break
-		}
-	}
-	m.Answer = nil
-	m.Ns = nil
-	if opt != nil {
-		m.Extra = []dns.RR{opt}
-	} else {
-		m.Extra = nil
-	}
+	m.Answer, m.Ns, m.Extra = nil, nil, nil
 	m.Truncated = true
+	m.Data = m.Data[:0] // drop the packed full response
 }

@@ -1,24 +1,22 @@
 package dnsutil
 
 import (
-	"net"
 	"net/netip"
 	"testing"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
 )
 
 // subnetOpt builds an EDNS0_SUBNET option for tests. addr may be empty to
 // model a missing/zero address.
-func subnetOpt(family uint16, netmask, scope uint8, addr string) *dns.EDNS0_SUBNET {
-	e := &dns.EDNS0_SUBNET{
-		Code:          dns.EDNS0SUBNET,
-		Family:        family,
-		SourceNetmask: netmask,
-		SourceScope:   scope,
+func subnetOpt(family uint16, netmask, scope uint8, addr string) *dns.SUBNET {
+	e := &dns.SUBNET{
+		Family:  family,
+		Netmask: netmask,
+		Scope:   scope,
 	}
 	if addr != "" {
-		e.Address = net.ParseIP(addr)
+		e.Address = netip.MustParseAddr(addr)
 	}
 	return e
 }
@@ -26,7 +24,7 @@ func subnetOpt(family uint16, netmask, scope uint8, addr string) *dns.EDNS0_SUBN
 func TestClassifyECS(t *testing.T) {
 	tests := []struct {
 		name     string
-		opt      *dns.EDNS0_SUBNET
+		opt      *dns.SUBNET
 		want     ECSClass
 		wantAddr netip.Addr
 	}{
@@ -127,30 +125,27 @@ func TestClassifyECS(t *testing.T) {
 		},
 		{
 			name: "family 1 with 16-byte non-v4 address",
-			opt: &dns.EDNS0_SUBNET{
-				Code:          dns.EDNS0SUBNET,
-				Family:        1,
-				SourceNetmask: 24,
-				Address:       net.ParseIP("2001:db8:ab::"),
+			opt: &dns.SUBNET{
+				Family:  1,
+				Netmask: 24,
+				Address: netip.MustParseAddr("2001:db8:ab::"),
 			},
 			want: ECSMalformed,
 		},
 		{
 			name: "family 2 with 4-byte address",
-			opt: &dns.EDNS0_SUBNET{
-				Code:          dns.EDNS0SUBNET,
-				Family:        2,
-				SourceNetmask: 56,
-				Address:       net.IP{203, 0, 113, 0},
+			opt: &dns.SUBNET{
+				Family:  2,
+				Netmask: 56,
+				Address: netip.MustParseAddr("203.0.113.0"),
 			},
 			want: ECSMalformed,
 		},
 		{
 			name: "family 0 with non-zero address bytes",
-			opt: &dns.EDNS0_SUBNET{
-				Code:    dns.EDNS0SUBNET,
+			opt: &dns.SUBNET{
 				Family:  0,
-				Address: net.IP{203, 0, 113, 0},
+				Address: netip.MustParseAddr("203.0.113.0"),
 			},
 			want: ECSMalformed,
 		},
@@ -173,27 +168,23 @@ func TestEchoECS(t *testing.T) {
 		q := subnetOpt(1, 24, 0, "203.0.113.0")
 		resp := EchoECS(q, 24)
 
-		if resp.Code != dns.EDNS0SUBNET {
-			t.Errorf("Code = %d, want %d", resp.Code, dns.EDNS0SUBNET)
-		}
 		if resp.Family != q.Family {
 			t.Errorf("Family = %d, want %d", resp.Family, q.Family)
 		}
-		if resp.SourceNetmask != q.SourceNetmask {
-			t.Errorf("SourceNetmask = %d, want %d", resp.SourceNetmask, q.SourceNetmask)
+		if resp.Netmask != q.Netmask {
+			t.Errorf("Netmask = %d, want %d", resp.Netmask, q.Netmask)
 		}
-		if resp.SourceScope != 24 {
-			t.Errorf("SourceScope = %d, want 24", resp.SourceScope)
+		if resp.Scope != 24 {
+			t.Errorf("Scope = %d, want 24", resp.Scope)
 		}
-		if !resp.Address.Equal(q.Address) {
+		if resp.Address != q.Address {
 			t.Errorf("Address = %v, want %v", resp.Address, q.Address)
 		}
 
-		// Must not mutate the query option itself (the address slice is
-		// deliberately aliased — the request is handler-owned — but no
-		// field of q may change).
-		if q.SourceScope != 0 {
-			t.Errorf("query SourceScope mutated to %d", q.SourceScope)
+		// Must not mutate the query option itself (no field of q may
+		// change).
+		if q.Scope != 0 {
+			t.Errorf("query Scope mutated to %d", q.Scope)
 		}
 	})
 
@@ -204,28 +195,26 @@ func TestEchoECS(t *testing.T) {
 		if resp.Family != 0 {
 			t.Errorf("Family = %d, want 0", resp.Family)
 		}
-		if resp.SourceNetmask != 0 {
-			t.Errorf("SourceNetmask = %d, want 0", resp.SourceNetmask)
+		if resp.Netmask != 0 {
+			t.Errorf("Netmask = %d, want 0", resp.Netmask)
 		}
-		if resp.SourceScope != 0 {
-			t.Errorf("SourceScope = %d, want 0", resp.SourceScope)
+		if resp.Scope != 0 {
+			t.Errorf("Scope = %d, want 0", resp.Scope)
 		}
 	})
 
 	t.Run("nil-address opt-out echo is packable", func(t *testing.T) {
-		// The dns library refuses to pack a FAMILY 1/2 option with a nil
-		// address; the echo must therefore substitute an all-zero address of
-		// the family width (identical empty wire form for prefix 0).
+		// The echo substitutes an all-zero address of the family width, which
+		// has an empty wire form for prefix 0.
 		for _, family := range []uint16{1, 2} {
-			q := &dns.EDNS0_SUBNET{Code: dns.EDNS0SUBNET, Family: family}
+			q := &dns.SUBNET{Family: family}
 			resp := EchoECS(q, 0)
 
 			m := new(dns.Msg)
-			m.SetQuestion("example.com.", dns.TypeA)
-			m.SetEdns0(1232, false)
-			opt := m.IsEdns0()
-			opt.Option = append(opt.Option, resp)
-			if _, err := m.Pack(); err != nil {
+			m.Question = []dns.RR{NewQuestion("example.com.", dns.TypeA)}
+			m.UDPSize, m.Security = 1232, false
+			m.Pseudo = []dns.RR{resp}
+			if err := m.Pack(); err != nil {
 				t.Errorf("family %d: response with echoed option does not pack: %v", family, err)
 			}
 		}
@@ -235,14 +224,13 @@ func TestEchoECS(t *testing.T) {
 // TestClassifyECS_WireRoundTrip feeds the classifier the exact shapes the dns
 // library produces after a pack→unpack round trip, not directly-constructed
 // structs. Regression guard: unpack normalizes addresses into forms that
-// differ from hand-built test values (FAMILY 0 gets the 16-byte v4-mapped
-// net.IPv4zero whose mapping bytes are non-zero), and the classifier must
+// can differ from hand-built test values, and the classifier must
 // classify those wire-real forms, since that is all the handler ever sees in
 // production.
 func TestClassifyECS_WireRoundTrip(t *testing.T) {
 	tests := []struct {
 		name string
-		opt  *dns.EDNS0_SUBNET
+		opt  *dns.SUBNET
 		want ECSClass
 	}{
 		{
@@ -271,22 +259,20 @@ func TestClassifyECS_WireRoundTrip(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			m := new(dns.Msg)
-			m.SetQuestion("example.com.", dns.TypeA)
-			m.SetEdns0(1232, false)
-			opt := m.IsEdns0()
-			opt.Option = append(opt.Option, tt.opt)
+			m.Question = []dns.RR{NewQuestion("example.com.", dns.TypeA)}
+			m.UDPSize, m.Security = 1232, false
+			m.Pseudo = []dns.RR{ECSOption(tt.opt)}
 
-			packed, err := m.Pack()
-			if err != nil {
+			if err := m.Pack(); err != nil {
 				t.Fatalf("pack: %v", err)
 			}
-			rt := new(dns.Msg)
-			if err := rt.Unpack(packed); err != nil {
+			rt := &dns.Msg{Data: m.Data}
+			if err := UnpackRequest(rt); err != nil {
 				t.Fatalf("unpack: %v", err)
 			}
-			var wireOpt *dns.EDNS0_SUBNET
-			for _, o := range rt.IsEdns0().Option {
-				if e, ok := o.(*dns.EDNS0_SUBNET); ok {
+			var wireOpt *dns.SUBNET
+			for _, o := range rt.Pseudo {
+				if e, ok := o.(*dns.SUBNET); ok {
 					wireOpt = e
 					break
 				}
@@ -339,11 +325,11 @@ func TestParseECSParam(t *testing.T) {
 			if opt.Family != tt.wantFamily {
 				t.Errorf("Family = %d, want %d", opt.Family, tt.wantFamily)
 			}
-			if opt.SourceNetmask != tt.wantNetmask {
-				t.Errorf("SourceNetmask = %d, want %d", opt.SourceNetmask, tt.wantNetmask)
+			if opt.Netmask != tt.wantNetmask {
+				t.Errorf("Netmask = %d, want %d", opt.Netmask, tt.wantNetmask)
 			}
-			if opt.SourceScope != 0 {
-				t.Errorf("SourceScope = %d, want 0 (query form)", opt.SourceScope)
+			if opt.Scope != 0 {
+				t.Errorf("Scope = %d, want 0 (query form)", opt.Scope)
 			}
 			if got := opt.Address.String(); got != tt.wantAddr {
 				t.Errorf("Address = %s, want %s", got, tt.wantAddr)

@@ -5,9 +5,11 @@ import (
 	"net/netip"
 	"testing"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
+	"codeberg.org/miekg/dns/rdata"
 
 	"github.com/chenwei791129/ShadowDNS/internal/config"
+	"github.com/chenwei791129/ShadowDNS/internal/dnsutil"
 )
 
 func TestSlipActionDecision(t *testing.T) {
@@ -87,14 +89,18 @@ func TestSlipCadenceAggregateAcrossNames(t *testing.T) {
 
 func TestTruncateResponseShape(t *testing.T) {
 	m := new(dns.Msg)
-	m.Question = []dns.Question{{Name: "a.example.com.", Qtype: dns.TypeA, Qclass: dns.ClassINET}}
+	m.Question = []dns.RR{dnsutil.NewQuestion("a.example.com.", dns.TypeA)}
 	m.Rcode = dns.RcodeSuccess
-	m.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: "a.example.com.", Rrtype: dns.TypeA}}}
-	m.Ns = []dns.RR{&dns.NS{Hdr: dns.RR_Header{Name: "example.com.", Rrtype: dns.TypeNS}}}
-	opt := &dns.OPT{Hdr: dns.RR_Header{Name: ".", Rrtype: dns.TypeOPT}}
+	m.Answer = []dns.RR{&dns.CNAME{Hdr: dns.Header{Name: "a.example.com."}, CNAME: rdata.CNAME{Target: "b.example.com."}}}
+	m.Ns = []dns.RR{&dns.NS{Hdr: dns.Header{Name: "example.com."}, NS: rdata.NS{Ns: "ns.example.com."}}}
+	m.UDPSize = 1232
+	opt := &dns.COOKIE{Cookie: "2464c4abcf10c957"}
+	m.Pseudo = []dns.RR{opt}
 	m.Extra = []dns.RR{
-		&dns.A{Hdr: dns.RR_Header{Name: "glue.example.com.", Rrtype: dns.TypeA}},
-		opt,
+		&dns.TXT{Hdr: dns.Header{Name: "glue.example.com."}, TXT: rdata.TXT{Txt: []string{"x"}}},
+	}
+	if err := m.Pack(); err != nil {
+		t.Fatal(err)
 	}
 
 	truncateResponse(m)
@@ -108,21 +114,27 @@ func TestTruncateResponseShape(t *testing.T) {
 	if len(m.Ns) != 0 {
 		t.Errorf("Ns = %d RRs, want 0", len(m.Ns))
 	}
-	if len(m.Extra) != 1 || m.Extra[0] != opt {
-		t.Errorf("Extra = %v, want only the OPT record preserved", m.Extra)
+	if len(m.Extra) != 0 {
+		t.Errorf("Extra = %d RRs, want 0", len(m.Extra))
+	}
+	if m.UDPSize != 1232 || len(m.Pseudo) != 1 || m.Pseudo[0] != opt {
+		t.Errorf("OPT not preserved: UDPSize=%d Pseudo=%v", m.UDPSize, m.Pseudo)
+	}
+	if len(m.Data) != 0 {
+		t.Error("the packed full response must be discarded")
 	}
 	if m.Rcode != dns.RcodeSuccess {
 		t.Errorf("Rcode = %d, want preserved RcodeSuccess", m.Rcode)
 	}
-	if len(m.Question) != 1 || m.Question[0].Name != "a.example.com." {
+	if len(m.Question) != 1 || m.Question[0].Header().Name != "a.example.com." {
 		t.Errorf("Question not preserved: %v", m.Question)
 	}
 }
 
 func TestTruncateResponseNoOPT(t *testing.T) {
 	m := new(dns.Msg)
-	m.Question = []dns.Question{{Name: "a.example.com."}}
-	m.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: "a.example.com.", Rrtype: dns.TypeA}}}
+	m.Question = []dns.RR{dnsutil.NewQuestion("a.example.com.", dns.TypeA)}
+	m.Answer = []dns.RR{&dns.A{Hdr: dns.Header{Name: "a.example.com."}}}
 
 	truncateResponse(m)
 

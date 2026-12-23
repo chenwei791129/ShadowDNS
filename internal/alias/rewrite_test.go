@@ -2,10 +2,12 @@ package alias
 
 import (
 	"fmt"
-	"net"
+	"net/netip"
 	"testing"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
+	"codeberg.org/miekg/dns/rdata"
+	"codeberg.org/miekg/dns/svcb"
 )
 
 // ---- RewriteQName (5.2) ----
@@ -219,121 +221,74 @@ func BenchmarkRewriteName_NoMatch(b *testing.B) {
 
 func newA(owner string, ip string) *dns.A {
 	rr := &dns.A{
-		Hdr: dns.RR_Header{
-			Name:   owner,
-			Rrtype: dns.TypeA,
-			Class:  dns.ClassINET,
-			Ttl:    300,
-		},
-		A: net.ParseIP(ip).To4(),
+		Hdr: dns.Header{Name: owner, Class: dns.ClassINET, TTL: 300},
+		A:   rdata.A{Addr: netip.MustParseAddr(ip)},
 	}
 	return rr
 }
 
 func newAAAA(owner string, ip string) *dns.AAAA {
 	rr := &dns.AAAA{
-		Hdr: dns.RR_Header{
-			Name:   owner,
-			Rrtype: dns.TypeAAAA,
-			Class:  dns.ClassINET,
-			Ttl:    300,
-		},
-		AAAA: net.ParseIP(ip),
+		Hdr:  dns.Header{Name: owner, Class: dns.ClassINET, TTL: 300},
+		AAAA: rdata.AAAA{Addr: netip.MustParseAddr(ip)},
 	}
 	return rr
 }
 
 func newCNAME(owner, target string) *dns.CNAME {
 	return &dns.CNAME{
-		Hdr: dns.RR_Header{
-			Name:   owner,
-			Rrtype: dns.TypeCNAME,
-			Class:  dns.ClassINET,
-			Ttl:    300,
-		},
-		Target: target,
+		Hdr:   dns.Header{Name: owner, Class: dns.ClassINET, TTL: 300},
+		CNAME: rdata.CNAME{Target: target},
 	}
 }
 
 func newNS(owner, ns string) *dns.NS {
 	return &dns.NS{
-		Hdr: dns.RR_Header{
-			Name:   owner,
-			Rrtype: dns.TypeNS,
-			Class:  dns.ClassINET,
-			Ttl:    300,
-		},
-		Ns: ns,
+		Hdr: dns.Header{Name: owner, Class: dns.ClassINET, TTL: 300},
+		NS:  rdata.NS{Ns: ns},
 	}
 }
 
 func newMX(owner string, pref uint16, mx string) *dns.MX {
 	return &dns.MX{
-		Hdr: dns.RR_Header{
-			Name:   owner,
-			Rrtype: dns.TypeMX,
-			Class:  dns.ClassINET,
-			Ttl:    300,
-		},
-		Preference: pref,
-		Mx:         mx,
+		Hdr: dns.Header{Name: owner, Class: dns.ClassINET, TTL: 300},
+		MX:  rdata.MX{Preference: pref, Mx: mx},
 	}
 }
 
 func newPTR(owner, ptr string) *dns.PTR {
 	return &dns.PTR{
-		Hdr: dns.RR_Header{
-			Name:   owner,
-			Rrtype: dns.TypePTR,
-			Class:  dns.ClassINET,
-			Ttl:    300,
-		},
-		Ptr: ptr,
+		Hdr: dns.Header{Name: owner, Class: dns.ClassINET, TTL: 300},
+		PTR: rdata.PTR{Ptr: ptr},
 	}
 }
 
 func newSRV(owner string, prio, weight, port uint16, target string) *dns.SRV {
 	return &dns.SRV{
-		Hdr: dns.RR_Header{
-			Name:   owner,
-			Rrtype: dns.TypeSRV,
-			Class:  dns.ClassINET,
-			Ttl:    300,
-		},
-		Priority: prio,
-		Weight:   weight,
-		Port:     port,
-		Target:   target,
+		Hdr: dns.Header{Name: owner, Class: dns.ClassINET, TTL: 300},
+		SRV: rdata.SRV{Priority: prio, Weight: weight, Port: port, Target: target},
 	}
 }
 
 func newSOA(owner, ns, mbox string, serial, refresh, retry, expire, minttl uint32) *dns.SOA {
 	return &dns.SOA{
-		Hdr: dns.RR_Header{
-			Name:   owner,
-			Rrtype: dns.TypeSOA,
-			Class:  dns.ClassINET,
-			Ttl:    300,
+		Hdr: dns.Header{Name: owner, Class: dns.ClassINET, TTL: 300},
+		SOA: rdata.SOA{
+			Ns:      ns,
+			Mbox:    mbox,
+			Serial:  serial,
+			Refresh: refresh,
+			Retry:   retry,
+			Expire:  expire,
+			Minttl:  minttl,
 		},
-		Ns:      ns,
-		Mbox:    mbox,
-		Serial:  serial,
-		Refresh: refresh,
-		Retry:   retry,
-		Expire:  expire,
-		Minttl:  minttl,
 	}
 }
 
 func newTXT(owner string, txts ...string) *dns.TXT {
 	return &dns.TXT{
-		Hdr: dns.RR_Header{
-			Name:   owner,
-			Rrtype: dns.TypeTXT,
-			Class:  dns.ClassINET,
-			Ttl:    300,
-		},
-		Txt: txts,
+		Hdr: dns.Header{Name: owner, Class: dns.ClassINET, TTL: 300},
+		TXT: rdata.TXT{Txt: txts},
 	}
 }
 
@@ -640,9 +595,8 @@ var expandedTypeCases = []struct {
 		typ: "HTTPS", fields: 1,
 		build: func(owner string, n []string) dns.RR {
 			return &dns.HTTPS{SVCB: dns.SVCB{
-				Hdr:      dns.RR_Header{Name: owner, Rrtype: dns.TypeHTTPS, Class: dns.ClassINET, Ttl: 300},
-				Priority: 1,
-				Target:   n[0],
+				Hdr:  dns.Header{Name: owner, Class: dns.ClassINET, TTL: 300},
+				SVCB: rdata.SVCB{Priority: 1, Target: n[0]},
 			}}
 		},
 		rdata: func(rr dns.RR) []string { return []string{rr.(*dns.HTTPS).Target} },
@@ -651,9 +605,8 @@ var expandedTypeCases = []struct {
 		typ: "SVCB", fields: 1,
 		build: func(owner string, n []string) dns.RR {
 			return &dns.SVCB{
-				Hdr:      dns.RR_Header{Name: owner, Rrtype: dns.TypeSVCB, Class: dns.ClassINET, Ttl: 300},
-				Priority: 1,
-				Target:   n[0],
+				Hdr:  dns.Header{Name: owner, Class: dns.ClassINET, TTL: 300},
+				SVCB: rdata.SVCB{Priority: 1, Target: n[0]},
 			}
 		},
 		rdata: func(rr dns.RR) []string { return []string{rr.(*dns.SVCB).Target} },
@@ -662,8 +615,8 @@ var expandedTypeCases = []struct {
 		typ: "DNAME", fields: 1,
 		build: func(owner string, n []string) dns.RR {
 			return &dns.DNAME{
-				Hdr:    dns.RR_Header{Name: owner, Rrtype: dns.TypeDNAME, Class: dns.ClassINET, Ttl: 300},
-				Target: n[0],
+				Hdr:   dns.Header{Name: owner, Class: dns.ClassINET, TTL: 300},
+				DNAME: rdata.DNAME{Target: n[0]},
 			}
 		},
 		rdata: func(rr dns.RR) []string { return []string{rr.(*dns.DNAME).Target} },
@@ -672,13 +625,15 @@ var expandedTypeCases = []struct {
 		typ: "NAPTR", fields: 1,
 		build: func(owner string, n []string) dns.RR {
 			return &dns.NAPTR{
-				Hdr:         dns.RR_Header{Name: owner, Rrtype: dns.TypeNAPTR, Class: dns.ClassINET, Ttl: 300},
-				Order:       100,
-				Preference:  10,
-				Flags:       "s",
-				Service:     "SIP+D2T",
-				Regexp:      "",
-				Replacement: n[0],
+				Hdr: dns.Header{Name: owner, Class: dns.ClassINET, TTL: 300},
+				NAPTR: rdata.NAPTR{
+					Order:       100,
+					Preference:  10,
+					Flags:       "s",
+					Service:     "SIP+D2T",
+					Regexp:      "",
+					Replacement: n[0],
+				},
 			}
 		},
 		rdata: func(rr dns.RR) []string { return []string{rr.(*dns.NAPTR).Replacement} },
@@ -687,9 +642,8 @@ var expandedTypeCases = []struct {
 		typ: "RP", fields: 2,
 		build: func(owner string, n []string) dns.RR {
 			return &dns.RP{
-				Hdr:  dns.RR_Header{Name: owner, Rrtype: dns.TypeRP, Class: dns.ClassINET, Ttl: 300},
-				Mbox: n[0],
-				Txt:  n[1],
+				Hdr: dns.Header{Name: owner, Class: dns.ClassINET, TTL: 300},
+				RP:  rdata.RP{Mbox: n[0], Txt: n[1]},
 			}
 		},
 		rdata: func(rr dns.RR) []string { return []string{rr.(*dns.RP).Mbox, rr.(*dns.RP).Txt} },
@@ -698,9 +652,8 @@ var expandedTypeCases = []struct {
 		typ: "KX", fields: 1,
 		build: func(owner string, n []string) dns.RR {
 			return &dns.KX{
-				Hdr:        dns.RR_Header{Name: owner, Rrtype: dns.TypeKX, Class: dns.ClassINET, Ttl: 300},
-				Preference: 10,
-				Exchanger:  n[0],
+				Hdr: dns.Header{Name: owner, Class: dns.ClassINET, TTL: 300},
+				KX:  rdata.KX{Preference: 10, Exchanger: n[0]},
 			}
 		},
 		rdata: func(rr dns.RR) []string { return []string{rr.(*dns.KX).Exchanger} },
@@ -709,9 +662,8 @@ var expandedTypeCases = []struct {
 		typ: "AFSDB", fields: 1,
 		build: func(owner string, n []string) dns.RR {
 			return &dns.AFSDB{
-				Hdr:      dns.RR_Header{Name: owner, Rrtype: dns.TypeAFSDB, Class: dns.ClassINET, Ttl: 300},
-				Subtype:  1,
-				Hostname: n[0],
+				Hdr:   dns.Header{Name: owner, Class: dns.ClassINET, TTL: 300},
+				AFSDB: rdata.AFSDB{Subtype: 1, Hostname: n[0]},
 			}
 		},
 		rdata: func(rr dns.RR) []string { return []string{rr.(*dns.AFSDB).Hostname} },
@@ -720,10 +672,8 @@ var expandedTypeCases = []struct {
 		typ: "PX", fields: 2,
 		build: func(owner string, n []string) dns.RR {
 			return &dns.PX{
-				Hdr:        dns.RR_Header{Name: owner, Rrtype: dns.TypePX, Class: dns.ClassINET, Ttl: 300},
-				Preference: 10,
-				Map822:     n[0],
-				Mapx400:    n[1],
+				Hdr: dns.Header{Name: owner, Class: dns.ClassINET, TTL: 300},
+				PX:  rdata.PX{Preference: 10, Map822: n[0], Mapx400: n[1]},
 			}
 		},
 		rdata: func(rr dns.RR) []string { return []string{rr.(*dns.PX).Map822, rr.(*dns.PX).Mapx400} },
@@ -732,9 +682,8 @@ var expandedTypeCases = []struct {
 		typ: "RT", fields: 1,
 		build: func(owner string, n []string) dns.RR {
 			return &dns.RT{
-				Hdr:        dns.RR_Header{Name: owner, Rrtype: dns.TypeRT, Class: dns.ClassINET, Ttl: 300},
-				Preference: 10,
-				Host:       n[0],
+				Hdr: dns.Header{Name: owner, Class: dns.ClassINET, TTL: 300},
+				RT:  rdata.RT{Preference: 10, Host: n[0]},
 			}
 		},
 		rdata: func(rr dns.RR) []string { return []string{rr.(*dns.RT).Host} },
@@ -821,13 +770,15 @@ func TestRewriteRR_ExpandedTypes(t *testing.T) {
 // preserved byte-for-byte, per the spec's NAPTR scenario.
 func TestRewriteRR_NAPTR_AuxFieldsPreserved(t *testing.T) {
 	orig := &dns.NAPTR{
-		Hdr:         dns.RR_Header{Name: "root.com.", Rrtype: dns.TypeNAPTR, Class: dns.ClassINET, Ttl: 300},
-		Order:       100,
-		Preference:  10,
-		Flags:       "s",
-		Service:     "SIP+D2T",
-		Regexp:      "",
-		Replacement: "svc.root.com.",
+		Hdr: dns.Header{Name: "root.com.", Class: dns.ClassINET, TTL: 300},
+		NAPTR: rdata.NAPTR{
+			Order:       100,
+			Preference:  10,
+			Flags:       "s",
+			Service:     "SIP+D2T",
+			Regexp:      "",
+			Replacement: "svc.root.com.",
+		},
 	}
 	got := RewriteRR(orig, root, backup, false).(*dns.NAPTR)
 
@@ -842,10 +793,12 @@ func TestRewriteRR_NAPTR_AuxFieldsPreserved(t *testing.T) {
 
 func TestRewriteRR_HTTPS_SvcParamsPreserved(t *testing.T) {
 	orig := &dns.HTTPS{SVCB: dns.SVCB{
-		Hdr:      dns.RR_Header{Name: "www.root.com.", Rrtype: dns.TypeHTTPS, Class: dns.ClassINET, Ttl: 300},
-		Priority: 1,
-		Target:   "svc.root.com.",
-		Value:    []dns.SVCBKeyValue{&dns.SVCBAlpn{Alpn: []string{"h2"}}},
+		Hdr: dns.Header{Name: "www.root.com.", Class: dns.ClassINET, TTL: 300},
+		SVCB: rdata.SVCB{
+			Priority: 1,
+			Target:   "svc.root.com.",
+			Value:    []svcb.Pair{&svcb.ALPN{Alpn: []string{"h2"}}},
+		},
 	}}
 	got := RewriteRR(orig, root, backup, false).(*dns.HTTPS)
 
@@ -858,7 +811,7 @@ func TestRewriteRR_HTTPS_SvcParamsPreserved(t *testing.T) {
 	if len(got.Value) != 1 {
 		t.Fatalf("HTTPS SvcParams changed: got %d params", len(got.Value))
 	}
-	alpn, ok := got.Value[0].(*dns.SVCBAlpn)
+	alpn, ok := got.Value[0].(*svcb.ALPN)
 	if !ok || len(alpn.Alpn) != 1 || alpn.Alpn[0] != "h2" {
 		t.Errorf("HTTPS alpn param changed: %v", got.Value[0])
 	}

@@ -4,7 +4,7 @@
 // reflection attacks. It applies only to UDP; TCP responses are never limited.
 package ratelimit
 
-import "github.com/miekg/dns"
+import "codeberg.org/miekg/dns"
 
 // Category is the rate-limit response category a UDP response is classified
 // into. The referrals category exists in BIND configuration for compatibility

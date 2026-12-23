@@ -3,75 +3,85 @@ package server
 import (
 	"testing"
 
+	dnsv2 "codeberg.org/miekg/dns"
 	"github.com/miekg/dns"
+
+	"github.com/chenwei791129/ShadowDNS/internal/dnsutil"
+	"github.com/chenwei791129/ShadowDNS/internal/testdns"
 )
 
-// newBenchServer builds a minimal in-memory server (no metrics, no query log)
-// for ServeDNS micro-benchmarks, sharing the optTestState fixture.
-func newBenchServer() *Server {
-	return NewServer(optTestState(), nil)
-}
-
-// benchServeDNS drives ServeDNS directly with a recordingWriter (UDP), so the
-// measurement covers parse-to-Pack of the full handler path without network
-// I/O. Note: attachOPT reuses the request's OPT record, overwriting its
-// Hdr.Class with ednsUDPSize after the first iteration — keep the SetEdns0
-// size in these benchmarks equal to ednsUDPSize (1232) so later iterations
-// measure the same truncation budget as the first.
-func benchServeDNS(b *testing.B, req *dns.Msg) {
-	srv := newBenchServer()
-	w := &recordingWriter{}
-
-	b.ReportAllocs()
-	for b.Loop() {
-		srv.ServeDNS(w, req)
-	}
-	if len(w.Packed) == 0 {
-		b.Fatal("no response written")
-	}
-}
-
-// BenchmarkServeDNS_NoEDNS measures the handler path for a plain query
-// without an OPT record.
-func BenchmarkServeDNS_NoEDNS(b *testing.B) {
+// benchQuery builds a www.root.com./A query, with an OPT record when edns is set
+// and an 8-byte client cookie when cookie is.
+func benchQuery(edns bool, cookie string) *dns.Msg {
 	req := new(dns.Msg)
 	req.SetQuestion("www.root.com.", dns.TypeA)
-	benchServeDNS(b, req)
+	if edns {
+		req.SetEdns0(ednsUDPSize, false)
+	}
+	if cookie != "" {
+		addCookie(req, cookie)
+	}
+	return req
 }
 
-// BenchmarkServeDNS_EDNSNoCookie measures the handler path for an EDNS0
-// query without a COOKIE option.
-func BenchmarkServeDNS_EDNSNoCookie(b *testing.B) {
-	req := new(dns.Msg)
-	req.SetQuestion("www.root.com.", dns.TypeA)
-	req.SetEdns0(1232, false)
-	benchServeDNS(b, req)
+var benchCases = []struct {
+	name string
+	req  *dns.Msg
+}{
+	{"NoEDNS", benchQuery(false, "")},
+	{"EDNSNoCookie", benchQuery(true, "")},
+	{"EDNSWithCookie", benchQuery(true, "2464c4abcf10c957")},
 }
 
-// BenchmarkServeDNS_EDNSWithCookie measures the handler path for an EDNS0
-// query carrying an 8-byte client cookie. The handler reuses the request's
-// OPT record for the response (replacing its options with the response
-// cookie), so the client COOKIE option is restored before each iteration —
-// a real server unpacks a fresh request per query.
-func BenchmarkServeDNS_EDNSWithCookie(b *testing.B) {
-	req := new(dns.Msg)
-	req.SetQuestion("www.root.com.", dns.TypeA)
-	req.SetEdns0(1232, false)
-	opt := req.IsEdns0()
-	cookieOpt := &dns.EDNS0_COOKIE{
-		Code:   dns.EDNS0COOKIE,
-		Cookie: "2464c4abcf10c957", // 8 raw bytes as hex
-	}
+// BenchmarkServeDNS measures the query path from a decoded request to a packed
+// UDP response, without network I/O, metrics or query log. The response is built
+// on the request, so each iteration starts from a shallow copy, as a real server
+// starts from a fresh message per query.
+func BenchmarkServeDNS(b *testing.B) {
+	for _, bc := range benchCases {
+		b.Run(bc.name, func(b *testing.B) {
+			srv := NewServer(optTestState(), nil)
+			w := &recordingWriter{}
+			tmpl := testdns.Request(bc.req)
+			buf := make([]byte, 0, dnsv2.MsgPrefixSize+udpReadSize)
 
-	srv := newBenchServer()
-	w := &recordingWriter{}
-
-	b.ReportAllocs()
-	for b.Loop() {
-		opt.Option = append(opt.Option[:0], cookieOpt)
-		srv.ServeDNS(w, req)
+			b.ReportAllocs()
+			for b.Loop() {
+				req := tmpl.Copy()
+				req.Data = buf
+				srv.Handle(w, req)
+			}
+			if len(w.Packed) == 0 {
+				b.Fatal("no response written")
+			}
+		})
 	}
-	if len(w.Packed) == 0 {
-		b.Fatal("no response written")
+}
+
+// BenchmarkServeDNSWire is BenchmarkServeDNS including request decoding.
+func BenchmarkServeDNSWire(b *testing.B) {
+	for _, bc := range benchCases {
+		b.Run(bc.name, func(b *testing.B) {
+			srv := NewServer(optTestState(), nil)
+			w := &recordingWriter{}
+			wire, err := bc.req.Pack()
+			if err != nil {
+				b.Fatal(err)
+			}
+			buf := make([]byte, dnsv2.MsgPrefixSize+udpReadSize)
+
+			b.ReportAllocs()
+			for b.Loop() {
+				copy(buf[dnsv2.MsgPrefixSize:], wire)
+				req := &dnsv2.Msg{Data: buf[:dnsv2.MsgPrefixSize+len(wire)]}
+				if err := dnsutil.UnpackRequest(req); err != nil {
+					b.Fatal(err)
+				}
+				srv.Handle(w, req)
+			}
+			if len(w.Packed) == 0 {
+				b.Fatal("no response written")
+			}
+		})
 	}
 }
