@@ -17,10 +17,13 @@ curl -s http://127.0.0.1:9153/metrics | head
 指標位於自己的 registry，因此回應同時包含 `shadowdns_*` 家族，以及標準的 `go_*`
 （Go runtime）與 `process_*` 家族。
 
-!!! note "`process_*` 僅限 Linux"
-    `process_*` 家族（resident memory、CPU 秒數、file descriptor、process 啟動
-    時間）由 process collector 產生，僅在 Linux 上回報資料。在其他平台上這些
-    series 會直接缺席 —— 這是預期行為，不是錯誤。`go_*` 家族則在所有平台都會出現。
+!!! note "`process_*` 的涵蓋範圍因平台而異"
+    在 Linux 上，`process_*` 家族包含 CPU 秒數、resident 與 virtual memory、file
+    descriptor、process 啟動時間及網路位元組數。在 macOS 上一律會回報 CPU 秒數、
+    file descriptor 與啟動時間；resident 與 virtual memory 只有以 cgo 建置的執行檔
+    才會回報，網路位元組數則不提供。在 macOS 上原生建置時預設啟用 cgo，交叉編譯則
+    預設停用。無法取得的 series 會直接缺席，不會以 0 代替。`go_*` 家族在兩個平台
+    都會出現。
 
 ## Prometheus scrape 設定
 
@@ -57,7 +60,7 @@ scrape_configs:
 | `shadowdns_panics_total` | counter | — | handler 復原的 panic 數 |
 | `shadowdns_doh_acme_dropped_total` | counter | `reason` | ACME HTTP-01 listener 中止的連線，依 `reason` 分類 |
 | `go_*` | 多種 | — | Go runtime（goroutine、heap、GC） |
-| `process_*` | 多種 | — | 行程資源使用（僅限 Linux） |
+| `process_*` | 多種 | — | 行程資源使用（macOS 缺少部分 series） |
 
 ### ECS 分類指標
 
@@ -142,8 +145,8 @@ dashboard 在頂端提供 `Job` 與 `Instance` template 變數，讓你可將每
 - **Panics** —— panic 總數與速率。
 
 !!! note "有流量前面板為空"
-    ECS 與各 view 面板在相符流量到來前會保持空白，而以 `process_*` 為基礎的面板
-    在非 Linux 主機上也會保持空白。兩者都不是錯誤。
+    ECS 與各 view 面板在相符流量到來前會保持空白；未以 cgo 建置的 macOS 執行檔
+    則沒有 process RSS 資料。兩者都不是錯誤。
 
 ## 用 `go tool pprof` 繪製火焰圖
 

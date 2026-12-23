@@ -2,6 +2,19 @@
 
 This document records how the `--dry-run` startup smoke test is run, along with sample output.
 
+## Choosing a Test
+
+This page covers loading a configuration without serving DNS. To measure query performance or compare versions, use the native benchmark or Perf-Guard instead.
+
+| | Dry-run smoke test (this page) | [Native benchmark](native-benchmark.md) | [Perf-Guard](perf-guard.md) |
+|---|---|---|---|
+| Answers | Does this configuration load, and how much memory does loading use? | How does one build perform? | Is a change slower than its baseline? |
+| Data | Your configuration or the small bundled fixture | Generated synthetic dataset | The same synthetic dataset for both versions |
+| DNS queries | None; exits before the listeners start | Checked answers, plus load in every suite except startup | Alternating load on both versions |
+| Command | `make smoke` or `--dry-run` | `make benchmark` | `make perf-guard` |
+
+Do not compare load times across these tests. The dry run ends once the configuration is loaded, while the native benchmark measures startup until the first correct DNS answer.
+
 ## What Is `--dry-run`?
 
 The `--dry-run` flag makes ShadowDNS execute the full loading process (parsing `named.conf`, reading all zone files, loading the GeoIP mmdb files), but exit and print a summary **before** starting the UDP/TCP listeners. It is suitable for:
@@ -72,6 +85,6 @@ time=2026-04-13T23:28:01.558+08:00 level=INFO msg="dry-run: configuration loaded
 ## Notes
 
 - **This fixture is tiny**: only 2 views × 2 zones (1 root + 1 backup); memory is almost entirely consumed by the Go runtime.
-- **Production-scale deployment estimate**: based on the numbers in Context (3,600 root domains × 7 views, average zone size 10 KB), ShadowDNS is expected to load only root zones (no duplicate loading of backups), giving roughly `3,600 × 7 × 10 KB ≈ 252 MB` plus the GeoIP mmdb files (about 60–80 MB), for a total of about **330–350 MB** — roughly 45–50% savings compared with BIND's ~630 MB (including redundant backups).
+- **Zone file size does not predict memory use**: RSS also depends on record count and types, name lengths, aliasing, GeoIP databases and the Go runtime. To see how memory changes with scale, measure RSS on synthetic data with the [native benchmark](native-benchmark.md).
 - Actual production memory must be measured with a production-scale configuration; `--dry-run` provides a baseline, and once actually listening, the Go runtime may grow slightly due to goroutine stacks and similar factors.
 - It is recommended to add a `./scripts/smoke.sh` step in CI to ensure the configuration loads correctly after every merge.

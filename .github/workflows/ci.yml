@@ -21,6 +21,11 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+          cache-dependency-path: |
+            go.mod
+            go.sum
+            tools/golangci-lint/go.mod
+            tools/golangci-lint/go.sum
 
       - name: Run tests
         run: make test

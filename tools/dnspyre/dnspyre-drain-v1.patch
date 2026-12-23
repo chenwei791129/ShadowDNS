@@ -1,0 +1,75 @@
+Let in-flight queries finish after --duration in dnspyre v3.12.0.
+
+Upstream derives each request from the duration context, so queries still
+waiting at the end of the run are counted as I/O errors. Use that context only
+to stop sending. Outer cancellation and per-request timeouts are unchanged.
+
+dnspyre is MIT licensed; see LICENSE.dnspyre.
+
+--- a/pkg/dnsbench/benchmark.go
++++ b/pkg/dnsbench/benchmark.go
+@@ -388,9 +388,11 @@
+ 		return nil, err
+ 	}
+ 
++	// Duration stops sending; in-flight requests keep ctx and their own timeout.
++	sendCtx := ctx
+ 	if b.Duration != 0 {
+ 		timeoutCtx, cancel := context.WithTimeout(ctx, b.Duration)
+-		ctx = timeoutCtx
++		sendCtx = timeoutCtx
+ 		defer cancel()
+ 	}
+ 
+@@ -447,7 +449,7 @@
+ 				select {
+ 				case <-ticker.C:
+ 					bar.Add(1)
+-				case <-ctx.Done():
++				case <-sendCtx.Done():
+ 					return
+ 				}
+ 			}
+@@ -491,19 +493,19 @@
+ 			for i := int64(0); i < b.Count || b.Duration != 0; i++ {
+ 				for _, q := range questions {
+ 					for _, qt := range qTypes {
+-						if ctx.Err() != nil {
++						if sendCtx.Err() != nil {
+ 							return
+ 						}
+ 						if rando.Float64() > b.Probability {
+ 							continue
+ 						}
+ 						if limit != nil {
+-							if err := checkLimit(ctx, limit); err != nil {
++							if err := checkLimit(sendCtx, limit); err != nil {
+ 								return
+ 							}
+ 						}
+ 						if workerLimit != nil {
+-							if err := checkLimit(ctx, workerLimit); err != nil {
++							if err := checkLimit(sendCtx, workerLimit); err != nil {
+ 								return
+ 							}
+ 						}
+@@ -511,6 +513,10 @@
+ 						req := b.createReqMsg(q, qt, cookieHex, rando)
+ 
+ 						start := time.Now()
++						// The limiter can win the race with the deadline, and Err can lag behind it.
++						if deadline, ok := sendCtx.Deadline(); sendCtx.Err() != nil || (ok && !start.Before(deadline)) {
++							return
++						}
+ 
+ 						reqTimeoutCtx, cancel := context.WithTimeout(ctx, b.RequestTimeout)
+ 						resp, err := query(reqTimeoutCtx, &req)
+@@ -539,7 +545,7 @@
+ 							bar.Add(1)
+ 						}
+ 
+-						b.delay(ctx, rando)
++						b.delay(sendCtx, rando)
+ 					}
+ 				}
+ 			}

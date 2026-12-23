@@ -20,11 +20,14 @@ curl -s http://127.0.0.1:9153/metrics | head
 Metrics live on their own registry, so the response contains the `shadowdns_*`
 families plus the standard `go_*` (Go runtime) and `process_*` families.
 
-!!! note "`process_*` is Linux-only"
-    The `process_*` family (resident memory, CPU seconds, file descriptors,
-    process start time) is produced by the process collector, which only reports
-    data on Linux. On other platforms those series are simply absent — this is
-    expected, not an error. The `go_*` family is present on every platform.
+!!! note "`process_*` coverage depends on the platform"
+    On Linux, the `process_*` family covers CPU seconds, resident and virtual
+    memory, file descriptors, process start time and network bytes. On macOS, CPU
+    seconds, file descriptors and start time are always reported, but resident and
+    virtual memory require a binary built with cgo, and network bytes are not
+    reported. Native macOS builds use cgo by default; cross-compiled ones do not.
+    Series that are unavailable are absent rather than zero. The `go_*` family is
+    present on both platforms.
 
 ## Prometheus scrape configuration
 
@@ -62,7 +65,7 @@ moving on to Grafana.
 | `shadowdns_panics_total` | counter | — | Panics recovered by handlers |
 | `shadowdns_doh_acme_dropped_total` | counter | `reason` | Connections aborted by the ACME HTTP-01 listener, classified by `reason` |
 | `go_*` | various | — | Go runtime (goroutines, heap, GC) |
-| `process_*` | various | — | Process resource usage (Linux-only) |
+| `process_*` | various | — | Process resource usage (some series are missing on macOS) |
 
 ### ECS classification metrics
 
@@ -160,7 +163,7 @@ aggregate.
 
 !!! note "Empty panels before traffic"
     The ECS and per-view panels stay empty until matching traffic arrives, and
-    the `process_*`-based panels stay empty on non-Linux hosts. Neither is an
+    process RSS is missing for macOS binaries built without cgo. Neither is an
     error.
 
 ## Profiling with `go tool pprof`

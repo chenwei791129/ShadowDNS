@@ -93,6 +93,13 @@ plugins:
             Migrating from BIND: 從 BIND 遷移
             Monitoring: 監控
             Startup Performance Benchmark: 啟動效能基準
+            Development: 開發
+            Native Benchmark: 原生效能基準
+            Perf-Guard: Perf-Guard
+            Architecture Decisions: 架構決策
+            "ADR 0001: Benchmark Comparability": ADR 0001：效能比較的可比性
+            "ADR 0002: Isolated Go Tools": ADR 0002：隔離 Go 工具
+            "ADR 0003: Mixed DNS Workload": ADR 0003：混合 DNS 負載
 
 markdown_extensions:
   - admonition
@@ -135,3 +142,10 @@ nav:
       - Migrating from BIND: migration.md
       - Monitoring: operations/monitoring.md
       - Startup Performance Benchmark: benchmark.md
+  - Development:
+      - Native Benchmark: native-benchmark.md
+      - Perf-Guard: perf-guard.md
+      - Architecture Decisions:
+          - "ADR 0001: Benchmark Comparability": adr/0001-benchmark-comparability.md
+          - "ADR 0002: Isolated Go Tools": adr/0002-isolate-go-tools.md
+          - "ADR 0003: Mixed DNS Workload": adr/0003-mixed-dns-workload.md

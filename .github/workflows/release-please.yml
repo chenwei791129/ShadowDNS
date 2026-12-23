@@ -46,6 +46,11 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+          cache-dependency-path: |
+            go.mod
+            go.sum
+            tools/nfpm/go.mod
+            tools/nfpm/go.sum
 
       - name: Build binary
         env:
@@ -58,7 +63,7 @@ jobs:
         run: make completions
 
       - name: Build .deb package
-        run: go tool nfpm package --packager deb
+        run: go tool -modfile=tools/nfpm/go.mod nfpm package --packager deb
         env:
           VERSION: ${{ needs.release-please.outputs.tag_name }}
 

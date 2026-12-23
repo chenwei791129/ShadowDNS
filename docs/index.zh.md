@@ -10,7 +10,7 @@ ShadowDNS 是一套權威 DNS 伺服器（authoritative DNS server），核心�
 
 ## 為什麼需要 ShadowDNS？
 
-在 BIND 上服務大量備援網域時，每個備援網域在每個 view 都需要載入一份完整的 zone 副本。以典型的 split-horizon 部署為例 —— 3,000 個備援網域 × 7 個 view —— 記憶體中就存在約 21,000 份近乎相同的 zone 副本，彼此只差在 zone 名稱。以平均 zone 大小 10 KB 計算，這代表約 210 MB 不帶任何有效資訊的記憶體開銷。
+在 BIND 上服務大量備援網域時，每個備援網域在每個 view 都需要載入一份完整的 zone 副本。在 split-horizon 部署中，備援網域與 view 越多，重複的副本就越多，而這些近乎相同的副本彼此只差在 zone 名稱。
 
 ShadowDNS 透過 zone aliasing 消除這項浪費：
 
@@ -18,7 +18,7 @@ ShadowDNS 透過 zone aliasing 消除這項浪費：
 - 備援網域只是一個指向 root 的指標。
 - 對備援 zone 的查詢透過 **in-bailiwick rewriting** 即時改寫：回應看起來與載入完整備援 zone 完全相同，但伺服器只保留一份權威資料。
 
-在參考部署中，相較於同等的 BIND master，記憶體用量約減少 **80%**。
+實際節省的記憶體取決於備援網域與 view 的數量，以及所需的覆寫紀錄多寡。若要測量不同規模下的記憶體用量，請使用[原生效能基準](native-benchmark.md)。
 
 ## 設計目標：透明相容
 
@@ -58,7 +58,7 @@ ShadowDNS 透過 zone aliasing 消除這項浪費：
 | Recursion                          | 可設定        | 永遠關閉   |
 
 !!! note "專案狀態"
-    ShadowDNS 目前為 v0.x 實驗階段，尚未部署到正式環境。切換正式流量前，計劃先以正式環境規模的資料集（7 個 view、12,000+ 個 zone file）完成整合測試。
+    ShadowDNS 目前為 v0.x 實驗階段，尚未部署到正式環境。切換正式流量前，計劃先以正式環境規模的資料集完成整合測試。
 
 ## 下一步
 

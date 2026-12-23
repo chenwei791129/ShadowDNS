@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>ShadowDNS · {{.Doc.suite}} · {{.Doc.status}}</title>
+<style>{{.CSS}}</style>
+</head>
+<body>
+<header>
+  <p class="brand">ShadowDNS / Benchmark report</p>
+  <div class="title"><h1>{{.Doc.suite}}</h1><span class="status" data-status="{{.Doc.status}}">{{.Doc.status}}</span></div>
+  <p>{{show .Recorded}} · {{show .Env.os}} / {{show .Env.arch}} · {{show .Env.logical_cpus}} logical CPUs · {{show .Env.go_version}}</p>
+  <p>— = not recorded or not applicable. Charts are approximate; tables retain the recorded values.</p>
+  {{if eq .Doc.status "COMPLETE"}}<p>Run completed. This is not a performance verdict.</p>{{end}}
+  {{if eq .Doc.status "INCONCLUSIVE"}}<p class="notice">Not comparable: no reliable performance conclusion.</p>{{end}}
+  {{if eq .Doc.status "INVALID"}}<p class="notice">Invalid measurement. Do not use this run for performance comparisons.</p>{{end}}
+  {{if .Failed}}<p class="notice">Failed suite: {{.Failed}}{{if .Change}} · requested {{.Change}}%{{end}}. No measurements for the failed step.</p>{{end}}
+  {{if .Reasons}}<p class="notice">{{.Reasons}}</p>{{end}}
+  <nav aria-label="Report sections">
+    {{range $i, $s := .Sections}}<a href="#section-{{$i}}">{{$s.Title}}</a>{{end}}
+    <a href="#values">All values</a>
+  </nav>
+</header>
+<main>
+{{range $i, $s := .Sections}}
+<section id="section-{{$i}}">
+  <h2>{{.Title}}</h2>
+  {{range .Notes}}<p class="notice">{{.}}</p>{{end}}
+  <dl>{{range .Stats}}<div><dt>{{.Label}}</dt><dd>{{show .Value}}</dd></div>{{end}}</dl>
+  <div class="grid">
+  {{range .Panels}}
+    <article class="{{if gt (len .Columns) 5}}wide{{end}}">
+      <h3>{{.Title}}</h3>
+      {{if .Rows}}
+      {{if .Plot}}<div class="chart" data-plot="{{.Plot}}" hidden><canvas aria-hidden="true"></canvas></div>{{end}}
+      {{template "table" .}}
+      {{else}}<p class="notice">No data recorded.</p>{{end}}
+    </article>
+  {{end}}
+  </div>
+</section>
+{{else}}<p class="notice">No completed measurements.</p>{{end}}
+{{if eq .Doc.suite "compare"}}<details open><summary>{{.Tools.Title}}</summary>{{template "table" .Tools}}</details>
+{{else}}<details><summary>{{.Tools.Title}}</summary>{{template "table" .Tools}}</details>{{end}}
+<details id="values">
+  <summary>All recorded values · schema {{.Doc.schema_version}}</summary>
+  <div class="scroll" role="region" aria-label="All recorded values" tabindex="0">
+    <table aria-label="All recorded values">
+      <thead><tr><th scope="col">JSON field</th><th scope="col">Value</th></tr></thead>
+      <tbody>{{range .Values}}<tr><th scope="row">{{.Label}}</th><td>{{show .Value}}</td></tr>{{end}}</tbody>
+    </table>
+  </div>
+</details>
+</main>
+<footer><details><summary>Chart.js license</summary><pre>{{.License}}</pre></details></footer>
+<script id="benchmark-data" type="application/json">{{.Data}}</script>
+<script>{{.Chart}}
+</script>
+<script>{{.Script}}</script>
+</body>
+</html>
+
+{{define "table"}}
+<div class="scroll" role="region" aria-label="{{.Title}}" tabindex="0">
+  <table aria-label="{{.Title}}">
+    <thead><tr>{{range .Columns}}<th scope="col">{{.}}</th>{{end}}</tr></thead>
+    <tbody>{{range .Rows}}<tr>{{range $k, $cell := .}}{{if $k}}<td>{{show $cell}}</td>{{else}}<th scope="row">{{show $cell}}</th>{{end}}{{end}}</tr>{{end}}</tbody>
+  </table>
+</div>
+{{end}}
