@@ -99,7 +99,7 @@ Set `rewrite_rdata_labels: true` whenever a root's records point at templated CD
 - A backup domain must not equal its root (self-aliases are rejected).
 - Domains not listed here are treated as independent root zones, fully loaded into memory.
 - A backup zone can supply TXT, MX and SRV overrides in its own zone file. ShadowDNS discards A, AAAA, CNAME, NS and SOA records in that file because it always inherits them from the root. One INFO line per zone, `backup-override zone: drop summary`, counts discarded records by type; individual records appear at DEBUG.
-- An override replaces the whole record set for that name and type. For example, a backup zone file with one TXT record at the apex hides every apex TXT record of the root, including SPF. Do not use wildcard overrides: wildcard answers ignore them, but AXFR includes them when the root has the same wildcard and type.
+- An override replaces the whole record set for that name and type. For example, a backup zone file with one TXT record at the apex hides every apex TXT record of the root, including SPF. This also applies to wildcard names: `* IN TXT` in the backup zone file replaces the root's wildcard TXT records.
 - Names match case-insensitively. Names rewritten from the root use the spelling of the backup domain in this file.
 
 For the query-handling details of zone aliasing, see [Zone Aliasing Internals](../guides/zone-aliasing.md).

@@ -57,7 +57,7 @@ Zone 資料以 `map[viewName]map[zoneName]*Zone` 儲存，每個 `Zone` 持有 `
 
 除非啟用 [CNAME 鏈收合](cname-chain-collapsing.md)，否則 ShadowDNS 只在同一個 zone 內追蹤 CNAME，最多 8 筆。若目標位於其他 zone，即使該 zone 也由 ShadowDNS 服務，回應仍只包含 CNAME。
 
-ShadowDNS 會另外儲存備援 zone 檔提供的覆寫紀錄（TXT、MX、SRV）。覆寫紀錄會取代 root 中名稱與類型相同的整組紀錄，不會與其合併。回應查詢時，覆寫紀錄只適用於完全相符的名稱：wildcard 合成的回應不採用覆寫紀錄，追蹤 CNAME 時也只使用 root 的紀錄。
+ShadowDNS 會另外儲存備援 zone 檔提供的覆寫紀錄（TXT、MX、SRV）。覆寫紀錄會取代 root 中名稱與類型相同的整組紀錄，不會與其合併。Wildcard 覆寫紀錄與其他 wildcard 一樣，會用來回應它涵蓋的名稱。追蹤 CNAME 時只使用 root 的紀錄。
 
 ### In-Bailiwick Rewrite
 

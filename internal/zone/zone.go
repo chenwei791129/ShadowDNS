@@ -162,8 +162,18 @@ func containsDuplicate(rrs []dns.RR, rr dns.RR) bool {
 // The returned RRs still carry the wildcard owner name ("*." prefix); the
 // caller is responsible for rewriting the owner to the original qname.
 func (z *Zone) LookupWildcard(qname string, qtype uint16) ([]dns.RR, bool) {
+	rrs, _, found := z.LookupWildcardOverlay(qname, qtype, nil, "")
+	return rrs, found
+}
+
+// LookupWildcardOverlay is LookupWildcard for a backup zone: z is the root zone,
+// and overlay, which may be nil, holds the records that replace the root's.
+// overlayQName is qname in the overlay's namespace, so both names start with the
+// same labels. A wildcard may exist in either zone. fromOverlay tells that the
+// records come from overlay.
+func (z *Zone) LookupWildcardOverlay(qname string, qtype uint16, overlay *Zone, overlayQName string) (rrs []dns.RR, fromOverlay, found bool) {
 	if qname == z.Origin {
-		return nil, false
+		return nil, false, false
 	}
 
 	// An escaped dot ("\.") is a byte within a label, not a label boundary.
@@ -178,20 +188,21 @@ func (z *Zone) LookupWildcard(qname string, qtype uint16) ([]dns.RR, bool) {
 	// Walk up the label tree from qname toward the zone origin.
 	name := qname
 	for {
-		var parent string
+		var off int
 		if escaped {
-			off, end := dnsutil.NextLabel(name, 0)
+			next, end := dnsutil.NextLabel(name, 0)
 			if end {
 				break
 			}
-			parent = name[off:]
+			off = next
 		} else {
 			idx := strings.Index(name, ".")
 			if idx < 0 {
 				break
 			}
-			parent = name[idx+1:]
+			off = idx + 1
 		}
+		parent := name[off:]
 
 		if parent == z.Origin {
 			break
@@ -202,29 +213,46 @@ func (z *Zone) LookupWildcard(qname string, qtype uint16) ([]dns.RR, bool) {
 		// not per loaded zone, so the un-inlinable IsInZone call is negligible
 		// here — no need for the byte-suffix hoist alias.Detect uses.
 		if !dnsutil.IsInZone(parent, z.Origin) {
-			return nil, false
+			return nil, false, false
 		}
 
-		wildcard := "*." + parent
-		if s, ok := z.Records[wildcard]; ok {
-			return wildcardHit(s, qtype)
+		if overlay != nil {
+			overlayQName = overlayQName[off:]
+		}
+		if rrs, fromOverlay, found = z.wildcardAt(parent, qtype, overlay, overlayQName); found {
+			return rrs, fromOverlay, true
 		}
 
 		// ENT blocker: if the parent name itself has records, stop.
 		if _, exists := z.Records[parent]; exists {
-			return nil, false
+			return nil, false, false
 		}
 
 		name = parent
 	}
 
-	// Check wildcard at the zone origin level: "*.<origin>".
-	wildcard := "*." + z.Origin
-	if s, ok := z.Records[wildcard]; ok {
-		return wildcardHit(s, qtype)
+	overlayOrigin := ""
+	if overlay != nil {
+		overlayOrigin = overlay.Origin
 	}
+	return z.wildcardAt(z.Origin, qtype, overlay, overlayOrigin)
+}
 
-	return nil, false
+// wildcardAt looks up the wildcard directly below parent, first in overlay.
+func (z *Zone) wildcardAt(parent string, qtype uint16, overlay *Zone, overlayParent string) (rrs []dns.RR, fromOverlay, found bool) {
+	if overlay != nil {
+		if s, ok := overlay.Records["*."+overlayParent]; ok {
+			rrs, found = wildcardHit(s, qtype)
+			if len(rrs) > 0 {
+				return rrs, true, true
+			}
+		}
+	}
+	if s, ok := z.Records["*."+parent]; ok {
+		rrs, _ = wildcardHit(s, qtype)
+		return rrs, false, true
+	}
+	return nil, false, found
 }
 
 // wildcardHit returns the stored RR list for a matched wildcard owner's store.
