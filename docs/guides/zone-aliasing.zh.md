@@ -77,7 +77,7 @@ ShadowDNS 會另外儲存備援 zone 檔提供的覆寫紀錄（TXT、MX、SRV�
 
 ### 未涵蓋名稱型 record type 的扣留
 
-RDATA 帶有網域名稱、但**不在**涵蓋清單內的 record type（例如 `RRSIG`、`NSEC` 等 DNSSEC 紀錄，或早期的 mailbox 類型），永遠不會出現在備援 zone 的回應中：若直接送出，owner name 已改寫成備援網域、RDATA 卻仍留著 root domain —— 正好洩漏 alias 機制要隱藏的來源。此時該筆紀錄會被**扣留**（withheld）：該名稱與類型的查詢得到空的 NODATA 回應（不是 NXDOMAIN，也不是 SERVFAIL），日誌記下一筆含 record type 與 owner name 的 warning，zone 內其他紀錄照常服務。「是否帶有網域名稱」由 record type 的 RDATA metadata 推導而來，因此這層保護是 fail-closed —— 未來任何名稱型 record type 在明確加入涵蓋清單之前，預設一律扣留。同一規則也適用於合成的 alias zone transfer（AXFR）；注意當某名稱在 root zone 只透過被扣留的 record type 存在時，轉送出去的 zone 會完全省略該名稱，因此 secondary 對它回應 NXDOMAIN，而 ShadowDNS 自身回應 NODATA。
+RDATA 帶有網域名稱、但**不在**涵蓋清單內的 record type（例如 `RRSIG`、`NSEC` 等 DNSSEC 紀錄，或早期的 mailbox 類型），永遠不會出現在備援 zone 的回應中：若直接送出，owner name 已改寫成備援網域、RDATA 卻仍留著 root domain —— 正好洩漏 alias 機制要隱藏的來源。此時該筆紀錄會被**扣留**（withheld）：該名稱與類型的查詢得到空的 NODATA 回應（不是 NXDOMAIN，也不是 SERVFAIL），日誌記下一筆含 record type 與 owner name 的 warning，zone 內其他紀錄照常服務。「是否帶有網域名稱」由 record type 的 RDATA metadata 推導而來，因此這層保護是 fail-closed —— 未來任何名稱型 record type 在明確加入涵蓋清單之前，預設一律扣留。同一規則也適用於合成的 alias zone transfer（AXFR）；注意當某名稱在 root zone 只透過被扣留的 record type 存在，且沒有備援覆寫紀錄時，轉送出去的 zone 會完全省略該名稱，因此 secondary 對它回應 NXDOMAIN，而 ShadowDNS 自身回應 NODATA。
 
 ## SOA 繼承與 zone transfer
 
@@ -89,7 +89,7 @@ RDATA 帶有網域名稱、但**不在**涵蓋清單內的 record type（例如 
 
 !!! warning "已知的 AXFR 限制"
     - SOA 以外的所有紀錄都放在同一個 DNS message 中，超過 64 KiB 時（約 2,000 筆短名稱的 A 紀錄）傳送會失敗，日誌會出現 `AXFR stream error`。
-    - 若 root 中沒有與備援覆寫紀錄同名、同類型的紀錄，查詢仍會取得該筆覆寫紀錄，但傳送內容不會包含它。
+    - 若 root zone 有 CNAME，查詢仍會取得同名的備援覆寫紀錄，但 AXFR 會略過這些紀錄，因為 CNAME 不能與其他同名紀錄並存。ShadowDNS 會依名稱和類型分組，每略過一組就記錄一筆 WARN。
 
 ## 設定範例
 
