@@ -223,7 +223,7 @@ ShadowDNS parses the standard `logging{}` block (`channel` settings `file`, `sev
 - Rotation is delegated to logrotate + SIGUSR1; BIND's built-in `versions`/`size` parameters are warned about and ignored.
 - SIGUSR1 reopens the query log file along with `--log-file`.
 - A SIGHUP reload re-applies `logging{}` changes: modifications to the path and `print-*` options take effect without a restart.
-- Only `logging{}` in the root `named.conf` takes effect. In an included file, the block must still be valid, but it is not applied and no warning says so.
+- Only `logging{}` in the root `named.conf` takes effect. In an included file, the block must still be valid, but it is not applied, and a WARN says so if it would have enabled query logging.
 
 ### When query logging is active
 

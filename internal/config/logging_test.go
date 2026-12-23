@@ -2,10 +2,12 @@ package config
 
 import (
 	"bytes"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 // ---------------------------------------------------------------------------
@@ -412,6 +414,39 @@ func TestParseLogging_DisableMatrix(t *testing.T) {
 				if !strings.Contains(logOutput, tc.warnSubstring) {
 					t.Errorf("warning should contain %q, got log: %s", tc.warnSubstring, logOutput)
 				}
+			}
+		})
+	}
+}
+
+// logging{} in an included file is not applied, and says so if it would have
+// enabled query logging (issue #91).
+func TestLoadNamedConf_LoggingInIncludedFileWarns(t *testing.T) {
+	const enabled = `logging { channel q { file "/tmp/q.log"; }; category queries { q; }; };`
+	const disabled = `logging { category queries { null; }; };`
+	for _, tc := range []struct {
+		name, root, included string
+		wantLog, wantWarn    bool
+	}{
+		{"in the root file", enabled, "", true, false},
+		{"in an included file", "", enabled, false, true},
+		{"in both files", enabled, enabled, true, true},
+		{"disabled in an included file", "", disabled, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeFile(t, filepath.Join(dir, "named.conf"), "include \"options\";\n"+tc.root)
+			writeFile(t, filepath.Join(dir, "options"), tc.included)
+			core, logs := observer.New(zap.WarnLevel)
+			cfg, err := LoadNamedConf(filepath.Join(dir, "named.conf"), zap.New(core))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := cfg.QueryLog != nil; got != tc.wantLog {
+				t.Errorf("query log enabled = %v, want %v", got, tc.wantLog)
+			}
+			if got := logs.FilterMessageSnippet("ignoring query log settings").Len() == 1; got != tc.wantWarn {
+				t.Errorf("warned = %v, want %v", got, tc.wantWarn)
 			}
 		})
 	}

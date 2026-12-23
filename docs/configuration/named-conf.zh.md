@@ -223,7 +223,7 @@ ShadowDNS 解析標準的 `logging{}` 區塊（`channel` 的 `file`、`severity`
 - 輪替交由 logrotate + SIGUSR1 處理；BIND 內建的 `versions`/`size` 參數會被警告並忽略。
 - SIGUSR1 會連同 `--log-file` 一起重開 query log 檔。
 - SIGHUP reload 會重新套用 `logging{}` 變更：路徑與 `print-*` 選項的修改不需重啟即可生效。
-- 只有根 `named.conf` 中的 `logging{}` 會生效。寫在引入檔案中的區塊仍須符合語法，但不會套用，也不會有警告。
+- 只有根 `named.conf` 中的 `logging{}` 會生效。寫在引入檔案中的區塊仍須符合語法，但不會套用；若該區塊原本會啟用查詢日誌，則會記錄 WARN。
 
 ### 何時啟用 query logging
 

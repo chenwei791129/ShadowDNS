@@ -544,6 +544,9 @@ func loadFile(path string, cfg *Config, logger *zap.Logger, activeIncludes map[s
 				// Propagate the disabled reason so that --dry-run can report WHY
 				// query logging is disabled even when no QueryLog config is set.
 				cfg.QueryLogDisabledReason = disabledReason
+			} else if qlCfg != nil {
+				logger.Sugar().Warnw("ignoring query log settings in an included file; only logging{} in the root named.conf takes effect",
+					"file", path)
 			}
 			// logging{} in included files is parsed (for syntax checking and
 			// lexer advancement) but its config AND disabled reason are
