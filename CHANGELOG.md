@@ -1,5 +1,22 @@
 # Changelog
 
+## [0.28.0](https://github.com/chenwei791129/ShadowDNS/compare/v0.27.1...v0.28.0) (2026-12-23)
+
+
+### Bug Fixes
+
+* **deps:** bump golang.org/x/net to v0.64.0 ([#75](https://github.com/chenwei791129/ShadowDNS/issues/75)) ([6ad9b49](https://github.com/chenwei791129/ShadowDNS/commit/6ad9b49f45c7f293128d2a9ebcccaaaf4cf7af08))
+
+
+### Performance Improvements
+
+* **dns:** migrate to codeberg.org/miekg/dns ([#81](https://github.com/chenwei791129/ShadowDNS/issues/81)) ([235c172](https://github.com/chenwei791129/ShadowDNS/commit/235c1724604eeb80ec483562cc4624c9cbebca83))
+
+
+### Miscellaneous Chores
+
+* release 0.28.0 ([47b3c75](https://github.com/chenwei791129/ShadowDNS/commit/47b3c753e142a5dedd392ea295af507ded61b962))
+
 ## [0.27.1](https://github.com/chenwei791129/ShadowDNS/compare/v0.27.0...v0.27.1) (2026-10-13)
 
 
