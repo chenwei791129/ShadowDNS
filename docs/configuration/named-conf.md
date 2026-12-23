@@ -278,4 +278,8 @@ view "other" {
 
 The `directory "/etc/bind"` here is Debian-idiomatic (authoritative zone files alongside the config). A zone that exists in only one view needs no view suffix — use plain `db.<zone>`, e.g. `db.include-test.example`.
 
-Zone files use the RFC 1035 master file format (`$TTL`, `$ORIGIN`, `@`, multi-line `(...)`, `;` comments) and support the `$INCLUDE` / `$include` directive (both bare paths and BIND-style double-quoted paths; the directive name is case-insensitive). Limitations: the path itself **must not contain whitespace** (an underlying limitation of the miekg/dns scanner that quoting cannot work around), and the quoted form is only valid in the top-level zone file — fragments pulled in via `$INCLUDE` are read directly by the underlying parser and must use the bare-path form internally.
+Zone files use the RFC 1035 master file format (`$TTL`, `$ORIGIN`, `@`, multi-line `(...)`, `;` comments) and support the `$INCLUDE` / `$include` directive (both bare paths and BIND-style double-quoted paths; directive names are case-insensitive), also inside included fragments. Limitation: the path itself **must not contain whitespace**; quoting does not work around this. Write names in these cases differently, or the zone fails to load:
+
+- An origin given to `$ORIGIN` or `$INCLUDE` that is also a class or record type name, such as `$ORIGIN in`: use the absolute name, `$ORIGIN in.example.com.`.
+- A name with a label that ends with an escaped dot, such as `foo\.`: not supported.
+- A label with so many `\DDD` escapes that its text exceeds 63 characters: use plain characters, or shorter escapes such as `\ ` for a space.

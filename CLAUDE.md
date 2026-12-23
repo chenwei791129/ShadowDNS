@@ -23,6 +23,7 @@
 # Project Structure
 
 - `packaging/` — Debian packaging assets (systemd service, example configs, install scripts)
+- `internal/testdns/` — Test-only bridge to `github.com/miekg/dns`, kept as an independent DNS implementation. Production code must import only `codeberg.org/miekg/dns`; that library does not support RFC 1035 escapes in names, so convert at the wire boundary with `internal/dnsutil` (`UnpackRequest`, `PackMsg`) instead of calling `Msg.Unpack` / `Msg.Pack`.
 - `scripts/` — Build and test helper scripts, including the shared local/CI container image contract verifier
 - `tools/<tool>/` — One module per external Go CLI (`dnspyre`, `golangci-lint`, `nfpm`), so tool upgrades cannot change server dependencies. Run tools from the project root with `go tool -modfile=tools/<tool>/go.mod <tool>`; do not add `tool` directives to the root `go.mod`. Exception: build dnspyre with `make benchmark-dnspyre`, because `go tool` runs it without the drain patch; a dnspyre version bump must also update that patch. A new module also needs an entry in `.github/dependabot.yml`.
 - `test/benchmark/` — Separate module for the black-box benchmark and comparison CLI. It runs server binaries and must not import `internal/` packages from the root module.
@@ -57,8 +58,8 @@ Rules:
 
 Run `make perf-guard` before considering a change complete if it touches any of these:
 
-- **Query path** — `ServeDNS` and what it calls per query: `internal/server` (handler, listeners), `internal/view` (matching, GeoIP), `internal/alias`, `internal/zone` (lookup, CNAME collapsing), `internal/dnsutil`, `internal/cookie`, `internal/ratelimit`, `internal/metrics`, `internal/querylog`, `internal/ephemeral`
-- **DNS and lookup libraries** — `github.com/miekg/dns`, the GeoIP reader, or another dependency used per query or while loading zones
+- **Query path** — `ServeDNS`, `Handle` and what it calls per query: `internal/server` (handler, listeners), `internal/view` (matching, GeoIP), `internal/alias`, `internal/zone` (lookup, CNAME collapsing), `internal/dnsutil`, `internal/cookie`, `internal/ratelimit`, `internal/metrics`, `internal/querylog`, `internal/ephemeral`
+- **DNS and lookup libraries** — `codeberg.org/miekg/dns`, the GeoIP reader, or another dependency used per query or while loading zones
 - **Go runtime** — the Go version, build flags, or GC and `GOMAXPROCS` settings
 - **Loading and reload** — config and zone parsing, `internal/server/build.go`, fingerprinting, or the SIGHUP path
 

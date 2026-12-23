@@ -4,7 +4,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
+	"codeberg.org/miekg/dns/rdata"
+
+	"github.com/chenwei791129/ShadowDNS/internal/dnsutil"
 )
 
 // coveredTypeSamples returns one record of each covered rrtype whose
@@ -14,25 +17,25 @@ import (
 // here fails the round-trip test loudly instead of being skipped.
 func coveredTypeSamples() map[uint16]dns.RR {
 	const owner = "owner.test."
-	hdr := func(rrtype uint16) dns.RR_Header {
-		return dns.RR_Header{Name: owner, Rrtype: rrtype, Class: dns.ClassINET, Ttl: 300}
+	hdr := dns.Header{
+		Name: owner, Class: dns.ClassINET, TTL: 300,
 	}
 	return map[uint16]dns.RR{
-		dns.TypeCNAME: &dns.CNAME{Hdr: hdr(dns.TypeCNAME), Target: "t.root.com."},
-		dns.TypeNS:    &dns.NS{Hdr: hdr(dns.TypeNS), Ns: "ns1.root.com."},
-		dns.TypeMX:    &dns.MX{Hdr: hdr(dns.TypeMX), Preference: 10, Mx: "mail.root.com."},
-		dns.TypePTR:   &dns.PTR{Hdr: hdr(dns.TypePTR), Ptr: "host.root.com."},
-		dns.TypeSRV:   &dns.SRV{Hdr: hdr(dns.TypeSRV), Priority: 1, Weight: 2, Port: 80, Target: "app.root.com."},
-		dns.TypeSOA:   &dns.SOA{Hdr: hdr(dns.TypeSOA), Ns: "ns1.root.com.", Mbox: "admin.root.com.", Serial: 1, Refresh: 2, Retry: 3, Expire: 4, Minttl: 5},
-		dns.TypeHTTPS: &dns.HTTPS{SVCB: dns.SVCB{Hdr: hdr(dns.TypeHTTPS), Priority: 1, Target: "svc.root.com."}},
-		dns.TypeSVCB:  &dns.SVCB{Hdr: hdr(dns.TypeSVCB), Priority: 1, Target: "svc.root.com."},
-		dns.TypeDNAME: &dns.DNAME{Hdr: hdr(dns.TypeDNAME), Target: "sub.root.com."},
-		dns.TypeNAPTR: &dns.NAPTR{Hdr: hdr(dns.TypeNAPTR), Order: 100, Preference: 10, Flags: "s", Service: "SIP+D2T", Replacement: "svc.root.com."},
-		dns.TypeRP:    &dns.RP{Hdr: hdr(dns.TypeRP), Mbox: "admin.root.com.", Txt: "info.root.com."},
-		dns.TypeKX:    &dns.KX{Hdr: hdr(dns.TypeKX), Preference: 10, Exchanger: "kx.root.com."},
-		dns.TypeAFSDB: &dns.AFSDB{Hdr: hdr(dns.TypeAFSDB), Subtype: 1, Hostname: "afs.root.com."},
-		dns.TypePX:    &dns.PX{Hdr: hdr(dns.TypePX), Preference: 10, Map822: "px.root.com.", Mapx400: "x400.root.com."},
-		dns.TypeRT:    &dns.RT{Hdr: hdr(dns.TypeRT), Preference: 10, Host: "rt.root.com."},
+		dns.TypeCNAME: &dns.CNAME{Hdr: hdr, CNAME: rdata.CNAME{Target: "t.root.com."}},
+		dns.TypeNS:    &dns.NS{Hdr: hdr, NS: rdata.NS{Ns: "ns1.root.com."}},
+		dns.TypeMX:    &dns.MX{Hdr: hdr, MX: rdata.MX{Preference: 10, Mx: "mail.root.com."}},
+		dns.TypePTR:   &dns.PTR{Hdr: hdr, PTR: rdata.PTR{Ptr: "host.root.com."}},
+		dns.TypeSRV:   &dns.SRV{Hdr: hdr, SRV: rdata.SRV{Priority: 1, Weight: 2, Port: 80, Target: "app.root.com."}},
+		dns.TypeSOA:   &dns.SOA{Hdr: hdr, SOA: rdata.SOA{Ns: "ns1.root.com.", Mbox: "admin.root.com.", Serial: 1, Refresh: 2, Retry: 3, Expire: 4, Minttl: 5}},
+		dns.TypeHTTPS: &dns.HTTPS{SVCB: dns.SVCB{Hdr: hdr, SVCB: rdata.SVCB{Priority: 1, Target: "svc.root.com."}}},
+		dns.TypeSVCB:  &dns.SVCB{Hdr: hdr, SVCB: rdata.SVCB{Priority: 1, Target: "svc.root.com."}},
+		dns.TypeDNAME: &dns.DNAME{Hdr: hdr, DNAME: rdata.DNAME{Target: "sub.root.com."}},
+		dns.TypeNAPTR: &dns.NAPTR{Hdr: hdr, NAPTR: rdata.NAPTR{Order: 100, Preference: 10, Flags: "s", Service: "SIP+D2T", Replacement: "svc.root.com."}},
+		dns.TypeRP:    &dns.RP{Hdr: hdr, RP: rdata.RP{Mbox: "admin.root.com.", Txt: "info.root.com."}},
+		dns.TypeKX:    &dns.KX{Hdr: hdr, KX: rdata.KX{Preference: 10, Exchanger: "kx.root.com."}},
+		dns.TypeAFSDB: &dns.AFSDB{Hdr: hdr, AFSDB: rdata.AFSDB{Subtype: 1, Hostname: "afs.root.com."}},
+		dns.TypePX:    &dns.PX{Hdr: hdr, PX: rdata.PX{Preference: 10, Map822: "px.root.com.", Mapx400: "x400.root.com."}},
+		dns.TypeRT:    &dns.RT{Hdr: hdr, RT: rdata.RT{Preference: 10, Host: "rt.root.com."}},
 	}
 }
 
@@ -42,21 +45,20 @@ func TestClassifyRR(t *testing.T) {
 		rr   dns.RR
 		want rrClass
 	}{
-		{"CNAME covered", &dns.CNAME{Hdr: dns.RR_Header{Name: "a.root.com.", Rrtype: dns.TypeCNAME}, Target: "b.root.com."}, classCovered},
-		{"HTTPS covered", &dns.HTTPS{SVCB: dns.SVCB{Hdr: dns.RR_Header{Name: "a.root.com.", Rrtype: dns.TypeHTTPS}, Target: "b.root.com."}}, classCovered},
+		{"CNAME covered", &dns.CNAME{Hdr: dns.Header{Name: "a.root.com."}, CNAME: rdata.CNAME{Target: "b.root.com."}}, classCovered},
+		{"HTTPS covered", &dns.HTTPS{SVCB: dns.SVCB{Hdr: dns.Header{Name: "a.root.com."}, SVCB: rdata.SVCB{Target: "b.root.com."}}}, classCovered},
 		{"A noName", newA("a.root.com.", "192.0.2.1"), classNoName},
 		{"AAAA noName", newAAAA("a.root.com.", "2001:db8::1"), classNoName},
 		{"TXT noName", newTXT("a.root.com.", "text"), classNoName},
-		{"RFC3597 unknown type noName", &dns.RFC3597{Hdr: dns.RR_Header{Name: "a.root.com.", Rrtype: 65280}, Rdata: "abcd"}, classNoName},
-		{"RRSIG uncovered name-bearing", &dns.RRSIG{Hdr: dns.RR_Header{Name: "a.root.com.", Rrtype: dns.TypeRRSIG}, SignerName: "root.com."}, classUncoveredName},
-		{"NSEC uncovered name-bearing", &dns.NSEC{Hdr: dns.RR_Header{Name: "a.root.com.", Rrtype: dns.TypeNSEC}, NextDomain: "b.root.com."}, classUncoveredName},
-		{"MINFO uncovered name-bearing", &dns.MINFO{Hdr: dns.RR_Header{Name: "a.root.com.", Rrtype: dns.TypeMINFO}, Rmail: "a.root.com.", Email: "b.root.com."}, classUncoveredName},
-		{"MB uncovered name-bearing", &dns.MB{Hdr: dns.RR_Header{Name: "a.root.com.", Rrtype: dns.TypeMB}, Mb: "host.root.com."}, classUncoveredName},
-		// IPSECKEY/AMTRELAY carry a domain-name gateway under dedicated
-		// wire-format tags (ipsechost/amtrelayhost), not domain-name — they
-		// must still classify as name-bearing (fail closed).
-		{"IPSECKEY uncovered name-bearing", &dns.IPSECKEY{Hdr: dns.RR_Header{Name: "a.root.com.", Rrtype: dns.TypeIPSECKEY}, GatewayType: 3, GatewayHost: "gw.root.com."}, classUncoveredName},
-		{"AMTRELAY uncovered name-bearing", &dns.AMTRELAY{Hdr: dns.RR_Header{Name: "a.root.com.", Rrtype: dns.TypeAMTRELAY}, GatewayType: 3, GatewayHost: "relay.root.com."}, classUncoveredName},
+		{"RFC3597 unknown type noName", &dns.RFC3597{Hdr: dns.Header{Name: "a.root.com."}, RFC3597: rdata.RFC3597{RRType: 65280, Data: "abcd"}}, classNoName},
+		{"RRSIG uncovered name-bearing", &dns.RRSIG{Hdr: dns.Header{Name: "a.root.com."}, RRSIG: rdata.RRSIG{SignerName: "root.com."}}, classUncoveredName},
+		{"NSEC uncovered name-bearing", &dns.NSEC{Hdr: dns.Header{Name: "a.root.com."}, NSEC: rdata.NSEC{NextDomain: "b.root.com."}}, classUncoveredName},
+		{"MINFO uncovered name-bearing", &dns.MINFO{Hdr: dns.Header{Name: "a.root.com."}, MINFO: rdata.MINFO{Rmail: "a.root.com.", Email: "b.root.com."}}, classUncoveredName},
+		{"MB uncovered name-bearing", &dns.MB{Hdr: dns.Header{Name: "a.root.com."}, MB: rdata.MB{Mb: "host.root.com."}}, classUncoveredName},
+		// IPSECKEY/AMTRELAY carry a domain-name gateway under a separate
+		// record type, not a tagged field — they must still classify as name-bearing (fail closed).
+		{"IPSECKEY uncovered name-bearing", &dnsutil.LegacyRR{Hdr: dns.Header{Name: "a.root.com."}, RRType: dnsutil.TypeIPSECKEY}, classUncoveredName},
+		{"AMTRELAY uncovered name-bearing", &dnsutil.LegacyRR{Hdr: dns.Header{Name: "a.root.com."}, RRType: dnsutil.TypeAMTRELAY}, classUncoveredName},
 	}
 
 	for _, tc := range tests {
@@ -104,7 +106,7 @@ func TestCoveredSetMatchesRewriteSwitch(t *testing.T) {
 			t.Errorf("sample type %s missing from coveredRRTypes", dns.TypeToString[rrtype])
 			continue
 		}
-		cp := dns.Copy(rr)
+		cp := rr.Clone()
 		rewriteRDATANames(cp, "root.com.", "backup.com.", false)
 		if strings.Contains(cp.String(), "root.com.") {
 			t.Errorf("%s: rewriteRDATANames left root.com. in RDATA (switch does not handle a covered type): %s",
@@ -116,8 +118,8 @@ func TestCoveredSetMatchesRewriteSwitch(t *testing.T) {
 func TestFilterBackupRRs(t *testing.T) {
 	a := newA("www.root.com.", "192.0.2.1")
 	cname := newCNAME("www.root.com.", "svc.root.com.")
-	rrsig := &dns.RRSIG{Hdr: dns.RR_Header{Name: "www.root.com.", Rrtype: dns.TypeRRSIG, Class: dns.ClassINET, Ttl: 300}, SignerName: "root.com."}
-	nsec := &dns.NSEC{Hdr: dns.RR_Header{Name: "www.root.com.", Rrtype: dns.TypeNSEC, Class: dns.ClassINET, Ttl: 300}, NextDomain: "zzz.root.com."}
+	rrsig := &dns.RRSIG{Hdr: dns.Header{Name: "www.root.com.", Class: dns.ClassINET, TTL: 300}, RRSIG: rdata.RRSIG{SignerName: "root.com."}}
+	nsec := &dns.NSEC{Hdr: dns.Header{Name: "www.root.com.", Class: dns.ClassINET, TTL: 300}, NSEC: rdata.NSEC{NextDomain: "zzz.root.com."}}
 
 	t.Run("nothing withheld passes through", func(t *testing.T) {
 		in := []dns.RR{a, cname}

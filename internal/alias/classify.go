@@ -3,7 +3,9 @@ package alias
 import (
 	"reflect"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
+
+	"github.com/chenwei791129/ShadowDNS/internal/dnsutil"
 )
 
 // rrClass is the three-outcome classification of a record with respect to
@@ -45,9 +47,9 @@ var coveredRRTypes = map[uint16]bool{
 	dns.TypeRT:    true,
 }
 
-// rrHeaderType is skipped by the reflection walk: RR_Header.Name carries a
-// cdomain-name tag but is the owner name, not RDATA.
-var rrHeaderType = reflect.TypeOf(dns.RR_Header{})
+// rrHeaderType is skipped by the reflection walk: Header.Name carries a
+// name tag but is the owner name, not RDATA.
+var rrHeaderType = reflect.TypeOf(dns.Header{})
 
 // hasNameBearingRDATA reports whether rr's RDATA contains at least one
 // domain-name field, derived authoritatively from the record type's
@@ -58,6 +60,12 @@ var rrHeaderType = reflect.TypeOf(dns.RR_Header{})
 // itself and the rare unknown/private-type fallback, where a tag walk over
 // a small struct is trivial.
 func hasNameBearingRDATA(rr dns.RR) bool {
+	// The gateway of IPSECKEY and AMTRELAY can be a domain name. Withholding
+	// every record of these types also withholds the IP-gateway variants — fail
+	// closed in the safe direction.
+	if l, ok := rr.(*dnsutil.LegacyRR); ok {
+		return l.RRType != dnsutil.TypeAPL
+	}
 	st := reflect.TypeOf(rr)
 	for st.Kind() == reflect.Pointer {
 		st = st.Elem()
@@ -66,8 +74,8 @@ func hasNameBearingRDATA(rr dns.RR) bool {
 }
 
 // structHasNameTag walks st's fields looking for a domain-name struct tag,
-// recursing into anonymous embedded structs: dns.HTTPS is `struct { SVCB }`
-// and its Target tag lives on the embedded SVCB, so a top-level NumField
+// recursing into anonymous embedded structs: RDATA lives in embedded
+// rdata structs, and dns.HTTPS embeds dns.SVCB, so a top-level NumField
 // scan alone would misclassify HTTPS as having no name-bearing RDATA.
 func structHasNameTag(st reflect.Type) bool {
 	for i := range st.NumField() {
@@ -87,13 +95,9 @@ func structHasNameTag(st reflect.Type) bool {
 			continue
 		}
 		switch f.Tag.Get("dns") {
-		case "domain-name", "cdomain-name",
-			// IPSECKEY.GatewayHost and AMTRELAY.GatewayHost carry a domain
-			// name (when GatewayType is 3) under dedicated wire-format tags;
-			// missing them would emit the root origin unrewritten. Treating
-			// every IPSECKEY/AMTRELAY as name-bearing also withholds the
-			// IP-gateway variants — fail closed in the safe direction.
-			"ipsechost", "amtrelayhost":
+		case "name", "cname", "mname",
+			// DELEG info lists can name delegation targets.
+			"infos":
 			return true
 		}
 	}
@@ -101,11 +105,11 @@ func structHasNameTag(st reflect.Type) bool {
 }
 
 // classByRRType precomputes the classification of every rrtype registered in
-// miekg/dns at package-init time, derived from the same struct-tag walk the
+// the DNS library at package-init time, derived from the same struct-tag walk the
 // runtime fallback uses (still not a hand-maintained list). The per-query hot
 // path then pays one plain map read for all well-known types; only records
-// whose rrtype is absent here (dns.PrivateHandle registrations after init,
-// unknown RFC 3597 types) fall back to the direct reflection walk.
+// whose rrtype is absent here (private registrations after init, unknown
+// RFC 3597 types) fall back to the direct reflection walk.
 var classByRRType = func() map[uint16]rrClass {
 	m := make(map[uint16]rrClass, len(dns.TypeToRR))
 	for rrtype, newRR := range dns.TypeToRR {
@@ -125,7 +129,7 @@ var classByRRType = func() map[uint16]rrClass {
 // unknown or private type has no typed name-bearing field and classifies as
 // classNoName.
 func classifyRR(rr dns.RR) rrClass {
-	if c, ok := classByRRType[rr.Header().Rrtype]; ok {
+	if c, ok := classByRRType[dns.RRToType(rr)]; ok {
 		return c
 	}
 	// Rrtype absent from the init-time table (private registration or
@@ -177,10 +181,10 @@ func FilterBackupRRs(rrs []dns.RR) (kept []dns.RR, withheld []WithheldRecord) {
 		}
 		// Slow path: at least one record is withheld.
 		kept = append(make([]dns.RR, 0, len(rrs)-1), rrs[:i]...)
-		withheld = append(withheld, WithheldRecord{Rrtype: rr.Header().Rrtype, Owner: rr.Header().Name})
+		withheld = append(withheld, WithheldRecord{Rrtype: dns.RRToType(rr), Owner: rr.Header().Name})
 		for _, r := range rrs[i+1:] {
 			if classifyRR(r) == classUncoveredName {
-				withheld = append(withheld, WithheldRecord{Rrtype: r.Header().Rrtype, Owner: r.Header().Name})
+				withheld = append(withheld, WithheldRecord{Rrtype: dns.RRToType(r), Owner: r.Header().Name})
 			} else {
 				kept = append(kept, r)
 			}

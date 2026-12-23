@@ -278,4 +278,8 @@ view "other" {
 
 此處的 `directory "/etc/bind"` 為 Debian 慣用（權威 zone 檔放設定同層）。只存在於單一 view 的 zone 不需 view 後綴 —— 使用純 `db.<zone>`，例如 `db.include-test.example`。
 
-Zone file 採 RFC 1035 master file 格式（`$TTL`、`$ORIGIN`、`@`、跨行 `(...)`、`;` 註解），並支援 `$INCLUDE` / `$include` 指令（裸路徑與 BIND 式雙引號路徑皆可，指令名稱不分大小寫）。限制：路徑本身**不可包含空白**（miekg/dns scanner 的底層限制，加引號也無法繞過），且引號形式只在最上層 zone file 有效 —— 經 `$INCLUDE` 拉進來的片段由底層 parser 直接讀取，內部必須使用裸路徑形式。
+Zone file 採 RFC 1035 master file 格式（`$TTL`、`$ORIGIN`、`@`、跨行 `(...)`、`;` 註解），並支援 `$INCLUDE` / `$include` 指令（裸路徑與 BIND 式雙引號路徑皆可，指令名稱不分大小寫），被引入的片段內也適用。限制：路徑本身**不可包含空白**，加引號也無法繞過。以下名稱要換個寫法，否則區域會載入失敗：
+
+- `$ORIGIN` 或 `$INCLUDE` 的 origin 剛好也是 class 或記錄型別名稱，例如 `$ORIGIN in`：請寫絕對名稱 `$ORIGIN in.example.com.`。
+- 標籤以跳脫的點結尾，例如 `foo\.`：不支援。
+- 單一標籤用了大量 `\DDD` 跳脫，使文字超過 63 個字元：請改用一般字元，或較短的跳脫，例如空白寫成 `\ `。

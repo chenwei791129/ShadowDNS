@@ -10,7 +10,6 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/miekg/dns"
 	"go.uber.org/zap"
 
 	"github.com/chenwei791129/ShadowDNS/internal/config"
@@ -118,8 +117,8 @@ func (s *ServerState) sanitize() {
 	}
 }
 
-// Server is the main DNS server object.  It implements dns.Handler so it can be
-// passed directly to miekg's dns.Server.
+// Server is the main DNS server object.  Its Handle method answers queries for
+// every transport.
 //
 // The server state is held behind an atomic pointer so that it can be replaced
 // at runtime (e.g. on SIGHUP) without restarting listeners or blocking
@@ -162,7 +161,7 @@ type Server struct {
 	QueryLog atomic.Pointer[querylog.Logger]
 
 	// listeners holds one entry per successfully bound address. Each entry
-	// owns a UDP *dns.Server and a TCP *dns.Server sharing the same address.
+	// owns a udpServer and a tcpServer sharing the same address.
 	// Populated by Bind / BindMany; consumed by Serve.
 	listeners []listenerPair
 
@@ -189,13 +188,13 @@ type Server struct {
 	withheldLogged sync.Map
 }
 
-// listenerPair bundles the UDP and TCP dns.Server instances for a single
+// listenerPair bundles the UDP and TCP servers for a single
 // listen address. Both halves are bound as an atomic pair; if either fails
 // the pair is discarded and neither is retained.
 type listenerPair struct {
 	addr string
-	udp  *dns.Server
-	tcp  *dns.Server
+	udp  *udpServer
+	tcp  *tcpServer
 }
 
 // NewServer constructs a Server from pre-loaded state and a logger.

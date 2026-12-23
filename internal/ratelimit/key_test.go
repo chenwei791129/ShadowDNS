@@ -5,24 +5,25 @@ import (
 	"net/netip"
 	"testing"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
 
 	"github.com/chenwei791129/ShadowDNS/internal/config"
+	"github.com/chenwei791129/ShadowDNS/internal/dnsutil"
 )
 
 func positiveMsg(qname string) *dns.Msg {
 	m := new(dns.Msg)
 	m.Rcode = dns.RcodeSuccess
-	m.Question = []dns.Question{{Name: qname, Qtype: dns.TypeA, Qclass: dns.ClassINET}}
-	m.Answer = []dns.RR{&dns.A{Hdr: dns.RR_Header{Name: qname, Rrtype: dns.TypeA}}}
+	m.Question = []dns.RR{dnsutil.NewQuestion(qname, dns.TypeA)}
+	m.Answer = []dns.RR{&dns.A{Hdr: dns.Header{Name: qname}}}
 	return m
 }
 
 func nxdomainMsg(qname, zone string) *dns.Msg {
 	m := new(dns.Msg)
 	m.Rcode = dns.RcodeNameError
-	m.Question = []dns.Question{{Name: qname, Qtype: dns.TypeA, Qclass: dns.ClassINET}}
-	m.Ns = []dns.RR{&dns.SOA{Hdr: dns.RR_Header{Name: zone, Rrtype: dns.TypeSOA}}}
+	m.Question = []dns.RR{dnsutil.NewQuestion(qname, dns.TypeA)}
+	m.Ns = []dns.RR{&dns.SOA{Hdr: dns.Header{Name: zone}}}
 	return m
 }
 
@@ -42,8 +43,8 @@ func TestImputedName(t *testing.T) {
 	t.Run("nodata use the authority SOA owner", func(t *testing.T) {
 		m := new(dns.Msg)
 		m.Rcode = dns.RcodeSuccess
-		m.Question = []dns.Question{{Name: "host.example.com."}}
-		m.Ns = []dns.RR{&dns.SOA{Hdr: dns.RR_Header{Name: "example.com.", Rrtype: dns.TypeSOA}}}
+		m.Question = []dns.RR{dnsutil.NewQuestion("host.example.com.", dns.TypeA)}
+		m.Ns = []dns.RR{&dns.SOA{Hdr: dns.Header{Name: "example.com."}}}
 		if got := ImputedName(m, CategoryNodata); got != "example.com." {
 			t.Errorf("ImputedName(nodata) = %q, want %q", got, "example.com.")
 		}
@@ -51,7 +52,7 @@ func TestImputedName(t *testing.T) {
 	t.Run("errors use an empty name", func(t *testing.T) {
 		m := new(dns.Msg)
 		m.Rcode = dns.RcodeRefused
-		m.Question = []dns.Question{{Name: "whatever.test."}}
+		m.Question = []dns.RR{dnsutil.NewQuestion("whatever.test.", dns.TypeA)}
 		if got := ImputedName(m, CategoryErrors); got != "" {
 			t.Errorf("ImputedName(errors) = %q, want empty", got)
 		}

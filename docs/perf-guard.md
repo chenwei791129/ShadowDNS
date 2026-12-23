@@ -44,7 +44,7 @@ Run the `standard` preset before you ask for review of a change to any of these:
 | Change | Examples |
 |---|---|
 | Hot query path | View matching, zone lookup, alias rewriting, CNAME chains, ECS, response building, per-query metrics |
-| DNS and hot-path libraries | `github.com/miekg/dns`, GeoIP lookup or hashing libraries |
+| DNS and hot-path libraries | `codeberg.org/miekg/dns`, GeoIP lookup or hashing libraries |
 | Go runtime | The Go version, garbage collection settings, `GOMAXPROCS` handling |
 | Loading and reload | Zone parsing, configuration loading, in-memory data layout, state swap |
 

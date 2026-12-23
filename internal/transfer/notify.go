@@ -6,7 +6,7 @@ import (
 	"net/netip"
 	"time"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
 	"go.uber.org/zap"
 
 	"github.com/chenwei791129/ShadowDNS/internal/dnsutil"
@@ -43,7 +43,7 @@ func NotifyTargets(z *zone.Zone) []NotifyTarget {
 	// Determine the MNAME to exclude.
 	var mname string
 	if z.SOA != nil {
-		mname = dns.Fqdn(z.SOA.Ns)
+		mname = dnsutil.Fqdn(z.SOA.Ns)
 	}
 
 	nsRRs := z.Lookup(z.Origin, dns.TypeNS)
@@ -53,7 +53,7 @@ func NotifyTargets(z *zone.Zone) []NotifyTarget {
 		if !ok {
 			continue
 		}
-		target := dns.Fqdn(ns.Ns)
+		target := dnsutil.Fqdn(ns.Ns)
 		if target == mname {
 			// This NS is the primary master; skip.
 			continue
@@ -78,23 +78,14 @@ func resolveInZoneGlue(z *zone.Zone, host string) []netip.Addr {
 	var ips []netip.Addr
 	for _, rr := range z.Lookup(owner, dns.TypeA) {
 		a, ok := rr.(*dns.A)
-		if !ok || a.A == nil {
-			continue
-		}
-		if addr, ok := netip.AddrFromSlice(a.A); ok {
-			// Unmap so an A record stored as 16-byte ::ffff:v4 normalises to
-			// a 4-byte IPv4 Addr; callers can then compare against
-			// netip.MustParseAddr("v4-literal") without surprise.
-			ips = append(ips, addr.Unmap())
+		if ok && a.Addr.IsValid() {
+			ips = append(ips, a.Addr.Unmap())
 		}
 	}
 	for _, rr := range z.Lookup(owner, dns.TypeAAAA) {
 		aaaa, ok := rr.(*dns.AAAA)
-		if !ok || aaaa.AAAA == nil {
-			continue
-		}
-		if addr, ok := netip.AddrFromSlice(aaaa.AAAA); ok {
-			ips = append(ips, addr)
+		if ok && aaaa.Addr.IsValid() {
+			ips = append(ips, aaaa.Addr)
 		}
 	}
 	return ips
@@ -127,7 +118,11 @@ func sendNotifyWithBackoff(ctx context.Context, origin, targetAddr string, backo
 		default:
 		}
 
-		_, err := dns.Exchange(msg, targetAddr)
+		// Exchange consumes msg.Data, so pack for every attempt.
+		err := dnsutil.PackMsg(msg)
+		if err == nil {
+			_, err = dns.Exchange(ctx, msg, "udp", targetAddr)
+		}
 		if err == nil {
 			return nil
 		}
@@ -162,6 +157,9 @@ func sendNotifyWithBackoff(ctx context.Context, origin, targetAddr string, backo
 // buildNotifyMsg constructs a DNS NOTIFY message for the given zone origin.
 func buildNotifyMsg(origin string) *dns.Msg {
 	m := new(dns.Msg)
-	m.SetNotify(dns.Fqdn(origin))
+	m.ID = dns.ID()
+	m.Opcode = dns.OpcodeNotify
+	m.Authoritative = true
+	m.Question = []dns.RR{dnsutil.NewQuestion(dnsutil.Fqdn(origin), dns.TypeSOA)}
 	return m
 }

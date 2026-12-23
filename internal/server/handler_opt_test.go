@@ -7,6 +7,7 @@ import (
 	"github.com/miekg/dns"
 
 	"github.com/chenwei791129/ShadowDNS/internal/config"
+	"github.com/chenwei791129/ShadowDNS/internal/testdns"
 	"github.com/chenwei791129/ShadowDNS/internal/zone"
 )
 
@@ -24,7 +25,7 @@ func TestParseQueryOpt_NoOPT(t *testing.T) {
 	req := new(dns.Msg)
 	req.SetQuestion("www.root.com.", dns.TypeA)
 
-	got := parseQueryOpt(req)
+	got := parseQueryOpt(testdns.Request(req))
 	if got.present {
 		t.Error("present = true for a query without OPT, want false")
 	}
@@ -40,7 +41,7 @@ func TestParseQueryOpt_FieldsExtracted(t *testing.T) {
 	opt := req.IsEdns0()
 	opt.SetVersion(1)
 
-	got := parseQueryOpt(req)
+	got := parseQueryOpt(testdns.Request(req))
 	if !got.present {
 		t.Fatal("present = false, want true")
 	}
@@ -67,7 +68,7 @@ func TestParseQueryOpt_FirstCookieWins(t *testing.T) {
 	addCookie(req, "2464c4abcf10c957") // first: valid 8-byte
 	addCookie(req, "fc93fc62807ddb")   // second: malformed 7-byte
 
-	got := parseQueryOpt(req)
+	got := parseQueryOpt(testdns.Request(req))
 	if got.cookie == nil {
 		t.Fatal("cookie = nil, want first COOKIE option")
 	}
@@ -327,7 +328,7 @@ func TestTruncation_OPTPersistsAndCountsTowardBudget(t *testing.T) {
 	req := buildTXTQuery(owner, budget)
 
 	w := &recordingWriter{}
-	replyWithAnswer(w, req, parseQueryOpt(req), answer)
+	serveAnswer(w, req, answer)
 
 	if got := len(w.Packed); got > budget {
 		t.Errorf("packed wire size %d exceeds budget %d (OPT must count toward the budget)", got, budget)

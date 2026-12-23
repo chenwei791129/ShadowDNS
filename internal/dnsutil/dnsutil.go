@@ -5,7 +5,7 @@ import (
 	"net"
 	"strings"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
 )
 
 // OverridableTypes is the set of RR types that backup zones may override
@@ -81,24 +81,26 @@ func HasEscape(name string) bool {
 // The common backslash-free case uses the allocation-free byte-suffix
 // comparison IsInZoneByteSuffix. When name carries an escape sequence (see
 // HasEscape), an escaped dot could sit inside a label, so membership is decided
-// with dns.IsSubDomain, whose label walk honors RFC 1035 escaping and reports
-// true when name equals zone as well.
+// by walking labels with NextLabel, which honors RFC 1035 escaping.
 //
-// IsInZone itself is not inlinable (the dns.IsSubDomain call exceeds the
-// budget) — hot loops that test one backslash-free name against many zones
+// IsInZone itself is not inlinable (the label walk exceeds the budget) — hot loops that test one backslash-free name against many zones
 // should hoist the HasEscape check and call IsInZoneByteSuffix directly (see
 // alias.Detect).
 //
 // Root-origin zones (".") are routed through the byte path for BOTH escaped and
 // non-escaped names: an escaped dot never changes whether a name sits under
 // root, and the byte contract (root membership is false unless name == ".") is
-// the established behavior every caller relies on. Routing root through
-// dns.IsSubDomain (which reports every name as a subdomain of root) would flip
-// that to true and silently change record loading and zone attribution for
+// the established behavior every caller relies on. Reporting every
+// name as a subdomain of root would flip that to true and silently change record loading and zone attribution for
 // every caller — out of scope for an escaped-dot correctness fix.
 func IsInZone(name, zone string) bool {
 	if zone != "." && HasEscape(name) {
-		return dns.IsSubDomain(zone, name)
+		for off, end := 0, false; !end; off, end = NextLabel(name, off) {
+			if name[off:] == zone {
+				return true
+			}
+		}
+		return false
 	}
 	return IsInZoneByteSuffix(name, zone)
 }
@@ -109,7 +111,7 @@ func IsInZone(name, zone string) bool {
 // byte-suffix subdomain at a "." boundary. It is exported so hot multi-zone
 // loops (alias.Detect scans every loaded zone per query) can call it directly
 // and keep the comparison inlined — IsInZone cannot inline because of its
-// dns.IsSubDomain branch. Results match IsInZone for backslash-free names and
+// label walk. Results match IsInZone for backslash-free names and
 // are unspecified for names containing a backslash (the caller must gate on
 // HasEscape first).
 func IsInZoneByteSuffix(name, zone string) bool {
@@ -121,7 +123,7 @@ func IsInZoneByteSuffix(name, zone string) bool {
 }
 
 // IsUDP returns true when the writer's local address is a UDP socket.
-func IsUDP(w dns.ResponseWriter) bool {
+func IsUDP(w ResponseWriter) bool {
 	_, ok := w.LocalAddr().(*net.UDPAddr)
 	return ok
 }

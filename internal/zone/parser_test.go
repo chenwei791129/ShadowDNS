@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 	"go.uber.org/zap/zaptest/observer"
@@ -689,5 +689,43 @@ a2 IN A 192.0.2.2
 	}
 	if n := obs.FilterMessage(msgDiscardDuplicate).Len(); n != 0 {
 		t.Errorf("per-record DEBUG for duplicate-free zone: got %d, want 0", n)
+	}
+}
+
+// TestParseFile_BindIdiomsInNestedInclude covers what the zone parser itself
+// rejects: lower-case directives, also inside included files, an include from a
+// sibling directory, and SvcParams listed out of key order.
+func TestParseFile_BindIdiomsInNestedInclude(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, content string) {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("shared/inner.zone", "$ttl 60\nsvc IN HTTPS 1 . port=8443 alpn=h2 mandatory=port,alpn\n")
+	write("shared/outer.zone", "$origin sub.example.com.\n$include \"inner.zone\"\nplain IN A 192.0.2.7\n")
+	write("zones/main.zone", "$ttl 300\n@ IN SOA ns1 admin 1 2 3 4 5\n$include \"../shared/outer.zone\" ; comment\n")
+
+	z, err := ParseFile(filepath.Join(dir, "zones/main.zone"), "example.com.", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := z.Lookup("plain.sub.example.com.", dns.TypeA); len(got) != 1 || got[0].Header().TTL != 300 {
+		t.Errorf("plain.sub = %v, want one A with the outer TTL 300", got)
+	}
+	svc := z.Lookup("svc.sub.example.com.", dns.TypeHTTPS)
+	if len(svc) != 1 || svc[0].Header().TTL != 60 {
+		t.Fatalf("svc.sub = %v, want one HTTPS with TTL 60", svc)
+	}
+	if err := (&dns.Msg{Answer: svc}).Pack(); err != nil {
+		t.Errorf("record cannot be served: %v", err)
+	}
+	if got, want := svc[0].Data().String(), `1 . mandatory="alpn,port" alpn="h2" port="8443"`; got != want {
+		t.Errorf("RDATA = %s, want %s", got, want)
 	}
 }

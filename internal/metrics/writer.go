@@ -4,22 +4,32 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
+
+	"github.com/chenwei791129/ShadowDNS/internal/dnsutil"
 )
 
 // RcodeName returns the human-readable Prometheus label for a DNS rcode.
-func RcodeName(rcode int) string {
+func RcodeName(rcode uint16) string {
+	// The label values predate the current DNS library, whose names for these
+	// two differ; dashboards and alerts match on them.
+	switch rcode {
+	case dns.RcodeNotImplemented:
+		return "NOTIMP"
+	case dns.RcodeBadVers:
+		return "BADSIG"
+	}
 	if name, ok := dns.RcodeToString[rcode]; ok {
 		return name
 	}
-	return strconv.Itoa(rcode)
+	return strconv.Itoa(int(rcode))
 }
 
-// ResponseWriter wraps a dns.ResponseWriter and records response metrics
+// ResponseWriter wraps a dnsutil.ResponseWriter and records response metrics
 // (rcode counter and request duration histogram) when WriteMsg is called.
 // It delegates all other methods to the underlying writer unchanged.
 type ResponseWriter struct {
-	dns.ResponseWriter
+	dnsutil.ResponseWriter
 	metrics *Metrics
 	view    string
 	start   time.Time
@@ -27,7 +37,7 @@ type ResponseWriter struct {
 
 // NewResponseWriter wraps inner with metrics instrumentation. The view label
 // and start time are captured at query entry and carried through to WriteMsg.
-func NewResponseWriter(inner dns.ResponseWriter, m *Metrics, view string, start time.Time) *ResponseWriter {
+func NewResponseWriter(inner dnsutil.ResponseWriter, m *Metrics, view string, start time.Time) *ResponseWriter {
 	return &ResponseWriter{
 		ResponseWriter: inner,
 		metrics:        m,

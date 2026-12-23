@@ -8,7 +8,8 @@
 package alias
 
 import (
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
+	"codeberg.org/miekg/dns/rdata"
 
 	"github.com/chenwei791129/ShadowDNS/internal/dnsutil"
 	"github.com/chenwei791129/ShadowDNS/internal/zone"
@@ -184,7 +185,7 @@ func synthesizeWildcardRRs(wRRs []dns.RR, qname string, qtype uint16, backupOrig
 	wildcardOwner := RewriteName(qname, backupOrigin, rootZone.Origin)
 	rootRRs := make([]dns.RR, len(kept))
 	for i, rr := range kept {
-		cp := dns.Copy(rr)
+		cp := rr.Clone()
 		cp.Header().Name = wildcardOwner
 		rootRRs[i] = cp
 	}
@@ -285,7 +286,7 @@ func ResolveWildcardCollapse(qname string, qtype uint16, backupOrigin, backupOri
 // chase outcome (the single three-outcome assembly shared by the collapse
 // entry points above):
 //
-//   - Records: exactly one dns.Copy per terminal record; the owner (the
+//   - Records: exactly one clone per terminal record; the owner (the
 //     backup-namespace on-wire qname) and chain-minimum TTL are written on
 //     the copy, and the RDATA name fields receive the same rewrite RewriteRR
 //     applies (rewriteRDATANames primitive).
@@ -307,17 +308,17 @@ func collapseBackupResult(res zone.CollapseResult, qname string, rootZone *zone.
 		}
 		out := make([]dns.RR, len(kept))
 		for i, rr := range kept {
-			cp := dns.Copy(rr)
+			cp := rr.Clone()
 			cp.Header().Name = qname
-			cp.Header().Ttl = res.MinTTL
+			cp.Header().TTL = res.MinTTL
 			rewriteRDATANames(cp, rootZone.Origin, backupOriginalCase, rewriteRDATALabels)
 			out[i] = cp
 		}
 		return out, false, withheld
 	case zone.CollapseTail:
 		synth := &dns.CNAME{
-			Hdr:    dns.RR_Header{Name: qname, Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: res.MinTTL},
-			Target: res.Target,
+			Hdr:   dns.Header{Name: qname, Class: dns.ClassINET, TTL: res.MinTTL},
+			CNAME: rdata.CNAME{Target: res.Target},
 		}
 		rewriteRDATANames(synth, rootZone.Origin, backupOriginalCase, rewriteRDATALabels)
 		return []dns.RR{synth}, false, nil

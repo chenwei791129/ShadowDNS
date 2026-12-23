@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
 
 	"github.com/chenwei791129/ShadowDNS/internal/dnsutil"
 )
@@ -32,9 +32,9 @@ func TestOverridableTypesMirrorDnsutil(t *testing.T) {
 // mustRR is a concise test-only shorthand for dns.NewRR with fail-fast.
 func mustRR(t *testing.T, s string) dns.RR {
 	t.Helper()
-	rr, err := dns.NewRR(s)
+	rr, err := dns.New(s)
 	if err != nil {
-		t.Fatalf("dns.NewRR(%q): %v", s, err)
+		t.Fatalf("dns.New(%q): %v", s, err)
 	}
 	return rr
 }

@@ -15,6 +15,7 @@ import (
 
 	"github.com/chenwei791129/ShadowDNS/internal/config"
 	"github.com/chenwei791129/ShadowDNS/internal/metrics"
+	"github.com/chenwei791129/ShadowDNS/internal/testdns"
 	"github.com/chenwei791129/ShadowDNS/internal/view"
 	"github.com/chenwei791129/ShadowDNS/internal/zone"
 )
@@ -114,9 +115,9 @@ func makeAnyMatcher(viewName string) *view.Matcher {
 func buildRootZone(origin string, rrs ...dns.RR) *zone.Zone {
 	z := &zone.Zone{Origin: origin, Role: zone.RoleRoot}
 	soa := makeSOA(origin)
-	z.AddRR(soa)
+	z.AddRR(testdns.RR(soa))
 	for _, rr := range rrs {
-		z.AddRR(rr)
+		z.AddRR(testdns.RR(rr))
 	}
 	return z
 }
@@ -125,7 +126,7 @@ func buildRootZone(origin string, rrs ...dns.RR) *zone.Zone {
 func buildBackupZone(origin string, rrs ...dns.RR) *zone.Zone {
 	z := &zone.Zone{Origin: origin, Role: zone.RoleBackupOverride}
 	for _, rr := range rrs {
-		z.AddRR(rr)
+		z.AddRR(testdns.RR(rr))
 	}
 	return z
 }
@@ -246,10 +247,10 @@ func TestListener_TCFlagOnTruncation(t *testing.T) {
 	rootZ := buildRootZone("big.com.")
 	for i := 0; i < 40; i++ {
 		ip := net.IPv4(10, byte(i/256), byte(i%256), 1).To4()
-		rootZ.AddRR(&dns.A{
+		rootZ.AddRR(testdns.RR(&dns.A{
 			Hdr: dns.RR_Header{Name: "www.big.com.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
 			A:   ip,
-		})
+		}))
 	}
 
 	srv := NewServer(ServerState{
@@ -970,11 +971,11 @@ func TestMinimal_NoGlueForMX(t *testing.T) {
 		makeARecord("mail.root.com.", "5.5.5.5", 300),
 	)
 	// Add an MX record pointing to mail.root.com.
-	rootZ.AddRR(&dns.MX{
+	rootZ.AddRR(testdns.RR(&dns.MX{
 		Hdr:        dns.RR_Header{Name: "root.com.", Rrtype: dns.TypeMX, Class: dns.ClassINET, Ttl: 300},
 		Preference: 10,
 		Mx:         "mail.root.com.",
-	})
+	}))
 
 	srv := NewServer(ServerState{
 		Matcher:     makeAnyMatcher("default"),
@@ -1001,10 +1002,10 @@ func TestMinimal_NoGlueForNS(t *testing.T) {
 	rootZ := buildRootZone("root.com.",
 		makeARecord("ns1.root.com.", "9.9.9.9", 300),
 	)
-	rootZ.AddRR(&dns.NS{
+	rootZ.AddRR(testdns.RR(&dns.NS{
 		Hdr: dns.RR_Header{Name: "root.com.", Rrtype: dns.TypeNS, Class: dns.ClassINET, Ttl: 300},
 		Ns:  "ns1.root.com.",
-	})
+	}))
 
 	srv := NewServer(ServerState{
 		Matcher:     makeAnyMatcher("default"),
@@ -1100,7 +1101,7 @@ func TestMalformed_PanicRecovery(t *testing.T) {
 		Role:   zone.RoleRoot,
 		SOA:    nil, // intentionally nil to trigger panic in BackupSOA
 	}
-	brokenRootZ.AddRR(makeARecord("www.root.com.", "1.2.3.4", 300))
+	brokenRootZ.AddRR(testdns.RR(makeARecord("www.root.com.", "1.2.3.4", 300)))
 
 	_ = rootZ // also keep good zone for subsequent queries
 
@@ -1194,15 +1195,15 @@ func TestViewRouting_CIDRDoesNotMatch(t *testing.T) {
 // backup zone takes precedence over the root zone's inherited value.
 func TestBackupOverride_TXTPrecedence(t *testing.T) {
 	rootZ := buildRootZone("root.com.")
-	rootZ.AddRR(&dns.TXT{
+	rootZ.AddRR(testdns.RR(&dns.TXT{
 		Hdr: dns.RR_Header{Name: "root.com.", Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: 300},
 		Txt: []string{"v=spf1 -all"},
-	})
+	}))
 	backupZ := buildBackupZone("backup.com.")
-	backupZ.AddRR(&dns.TXT{
+	backupZ.AddRR(testdns.RR(&dns.TXT{
 		Hdr: dns.RR_Header{Name: "backup.com.", Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: 300},
 		Txt: []string{"v=spf1 include:_spf.backup.com -all"},
-	})
+	}))
 
 	udpAddr, cancel := newRootBackupServer(t, rootZ, backupZ)
 	defer cancel()
@@ -1227,17 +1228,17 @@ func TestBackupOverride_TXTPrecedence(t *testing.T) {
 // zone replaces the root zone's inherited MX.
 func TestBackupOverride_MXPrecedence(t *testing.T) {
 	rootZ := buildRootZone("root.com.")
-	rootZ.AddRR(&dns.MX{
+	rootZ.AddRR(testdns.RR(&dns.MX{
 		Hdr:        dns.RR_Header{Name: "root.com.", Rrtype: dns.TypeMX, Class: dns.ClassINET, Ttl: 300},
 		Preference: 10,
 		Mx:         "mail.root.com.",
-	})
+	}))
 	backupZ := buildBackupZone("backup.com.")
-	backupZ.AddRR(&dns.MX{
+	backupZ.AddRR(testdns.RR(&dns.MX{
 		Hdr:        dns.RR_Header{Name: "backup.com.", Rrtype: dns.TypeMX, Class: dns.ClassINET, Ttl: 300},
 		Preference: 5,
 		Mx:         "mail.backup.com.",
-	})
+	}))
 
 	udpAddr, cancel := newRootBackupServer(t, rootZ, backupZ)
 	defer cancel()
@@ -1264,10 +1265,10 @@ func TestBackupOverride_MXPrecedence(t *testing.T) {
 func TestBackupOverride_NonOverridableFallsThrough(t *testing.T) {
 	rootZ := buildRootZone("root.com.", makeARecord("www.root.com.", "10.0.0.1", 300))
 	backupZ := buildBackupZone("backup.com.")
-	backupZ.AddRR(&dns.TXT{
+	backupZ.AddRR(testdns.RR(&dns.TXT{
 		Hdr: dns.RR_Header{Name: "backup.com.", Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: 300},
 		Txt: []string{"override"},
-	})
+	}))
 
 	udpAddr, cancel := newRootBackupServer(t, rootZ, backupZ)
 	defer cancel()
@@ -1486,10 +1487,10 @@ func TestServeDNS_Metrics_RecordsRequestAndResponse(t *testing.T) {
 // name must be the original qname, not the "*" label.
 func TestWildcard_RootZone_AQuery(t *testing.T) {
 	rootZ := buildRootZone("root.com.")
-	rootZ.AddRR(&dns.A{
+	rootZ.AddRR(testdns.RR(&dns.A{
 		Hdr: dns.RR_Header{Name: "*.root.com.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
 		A:   net.ParseIP("10.0.0.99").To4(),
-	})
+	}))
 
 	srv := NewServer(ServerState{
 		Matcher:     makeAnyMatcher("default"),
@@ -1528,15 +1529,15 @@ func TestWildcard_RootZone_AQuery(t *testing.T) {
 // TestWildcard_ENTBlocking verifies that an ENT prevents wildcard matching → NXDOMAIN.
 func TestWildcard_ENTBlocking(t *testing.T) {
 	rootZ := buildRootZone("root.com.")
-	rootZ.AddRR(&dns.A{
+	rootZ.AddRR(testdns.RR(&dns.A{
 		Hdr: dns.RR_Header{Name: "*.root.com.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
 		A:   net.ParseIP("10.0.0.99").To4(),
-	})
+	}))
 	// sub.root.com. exists → ENT blocker
-	rootZ.AddRR(&dns.TXT{
+	rootZ.AddRR(testdns.RR(&dns.TXT{
 		Hdr: dns.RR_Header{Name: "sub.root.com.", Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: 300},
 		Txt: []string{"ent"},
-	})
+	}))
 
 	srv := NewServer(ServerState{
 		Matcher:     makeAnyMatcher("default"),
@@ -1558,14 +1559,14 @@ func TestWildcard_ENTBlocking(t *testing.T) {
 // TestWildcard_ExactRecordTakesPrecedence verifies exact match beats wildcard.
 func TestWildcard_ExactRecordTakesPrecedence(t *testing.T) {
 	rootZ := buildRootZone("root.com.")
-	rootZ.AddRR(&dns.A{
+	rootZ.AddRR(testdns.RR(&dns.A{
 		Hdr: dns.RR_Header{Name: "*.root.com.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
 		A:   net.ParseIP("10.0.0.99").To4(),
-	})
-	rootZ.AddRR(&dns.A{
+	}))
+	rootZ.AddRR(testdns.RR(&dns.A{
 		Hdr: dns.RR_Header{Name: "www.root.com.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
 		A:   net.ParseIP("1.2.3.4").To4(),
-	})
+	}))
 
 	srv := NewServer(ServerState{
 		Matcher:     makeAnyMatcher("default"),
@@ -1598,10 +1599,10 @@ func TestWildcard_ExactRecordTakesPrecedence(t *testing.T) {
 // TestWildcard_BackupZone verifies wildcard match through backup zone alias.
 func TestWildcard_BackupZone(t *testing.T) {
 	rootZ := buildRootZone("root.com.")
-	rootZ.AddRR(&dns.A{
+	rootZ.AddRR(testdns.RR(&dns.A{
 		Hdr: dns.RR_Header{Name: "*.root.com.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
 		A:   net.ParseIP("10.0.0.99").To4(),
-	})
+	}))
 	aliases := config.AliasMap{"backup.com.": "root.com."}
 
 	srv := NewServer(ServerState{
@@ -1680,10 +1681,10 @@ func TestCNAMEFollowing_RootZone(t *testing.T) {
 		makeCNAMERecord("noaaaa.root.com.", "onlya.root.com.", 300),
 		makeARecord("onlya.root.com.", "9.9.9.9", 300),
 	)
-	rootZ.AddRR(&dns.AAAA{
+	rootZ.AddRR(testdns.RR(&dns.AAAA{
 		Hdr:  dns.RR_Header{Name: "target.root.com.", Rrtype: dns.TypeAAAA, Class: dns.ClassINET, Ttl: 300},
 		AAAA: net.ParseIP("2001:db8::1"),
-	})
+	}))
 
 	srv := NewServer(ServerState{
 		Matcher:     makeAnyMatcher("default"),
@@ -1826,11 +1827,11 @@ func TestCNAMEFollowing_DepthLimit(t *testing.T) {
 		if next > 9 {
 			next = 1
 		}
-		rootZ.AddRR(makeCNAMERecord(
+		rootZ.AddRR(testdns.RR(makeCNAMERecord(
 			fmt.Sprintf("c%d.root.com.", i),
 			fmt.Sprintf("c%d.root.com.", next),
 			300,
-		))
+		)))
 	}
 
 	srv := NewServer(ServerState{
@@ -1867,7 +1868,7 @@ func TestCNAMEFollowing_WildcardCNAME_InZone(t *testing.T) {
 	rootZ := buildRootZone("root.com.",
 		makeARecord("service.root.com.", "10.0.0.1", 300),
 	)
-	rootZ.AddRR(makeCNAMERecord("*.root.com.", "service.root.com.", 300))
+	rootZ.AddRR(testdns.RR(makeCNAMERecord("*.root.com.", "service.root.com.", 300)))
 
 	srv := NewServer(ServerState{
 		Matcher:     makeAnyMatcher("default"),

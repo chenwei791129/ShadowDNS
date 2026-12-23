@@ -3,7 +3,7 @@ package zone
 import (
 	"strings"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
 
 	"github.com/chenwei791129/ShadowDNS/internal/dnsutil"
 )
@@ -28,7 +28,7 @@ type CollapseResult struct {
 	Outcome CollapseOutcome
 	// RRs holds the terminal records when Outcome == CollapseRecords. It is
 	// the zone's stored slice: callers MUST NOT modify it in place — owner
-	// and TTL rewrites happen on dns.Copy copies.
+	// and TTL rewrites happen on clones.
 	RRs []dns.RR
 	// Target is the synthesized CNAME target when Outcome == CollapseTail,
 	// preserving the zone-file original case.
@@ -63,7 +63,7 @@ func (z *Zone) CollapseCNAME(initial []dns.RR, qtype uint16) CollapseResult {
 		return CollapseResult{Outcome: CollapseNoData}
 	}
 
-	minTTL := minRRTTL(initial[0].Header().Ttl, initial[1:])
+	minTTL := minRRTTL(initial[0].Header().TTL, initial[1:])
 	cur, ok := initial[len(initial)-1].(*dns.CNAME)
 	if !ok {
 		return CollapseResult{Outcome: CollapseNoData}
@@ -112,7 +112,7 @@ func (z *Zone) CollapseCNAME(initial []dns.RR, qtype uint16) CollapseResult {
 // minRRTTL folds the TTLs of rrs into the running minimum.
 func minRRTTL(current uint32, rrs []dns.RR) uint32 {
 	for _, rr := range rrs {
-		current = min(current, rr.Header().Ttl)
+		current = min(current, rr.Header().TTL)
 	}
 	return current
 }

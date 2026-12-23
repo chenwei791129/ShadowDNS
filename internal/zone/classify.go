@@ -3,7 +3,7 @@ package zone
 import (
 	"sort"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 
@@ -88,7 +88,7 @@ func filterBackupRecords(z *Zone, logger *zap.Logger) {
 	debugEnabled := logger.Core().Enabled(zapcore.DebugLevel)
 
 	logDrop := func(rr dns.RR, owner string) {
-		rrtype := rr.Header().Rrtype
+		rrtype := dns.RRToType(rr)
 		var label string
 		switch {
 		case rrtype == dns.TypeSOA:

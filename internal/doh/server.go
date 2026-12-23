@@ -13,9 +13,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
 	"go.uber.org/zap"
 
+	"github.com/chenwei791129/ShadowDNS/internal/dnsutil"
 	"github.com/chenwei791129/ShadowDNS/internal/httpserver"
 	"github.com/chenwei791129/ShadowDNS/internal/metrics"
 	"github.com/chenwei791129/ShadowDNS/internal/server"
@@ -34,15 +35,21 @@ const (
 	maxBodyBytes = 65535
 )
 
+// QueryHandler is the authoritative query path shared with the UDP and TCP
+// listeners; server.Server implements it.
+type QueryHandler interface {
+	Handle(w dnsutil.ResponseWriter, req *dns.Msg)
+}
+
 // Server serves DNS-over-HTTPS (RFC 8484) by decoding HTTP requests and
 // dispatching them through the shared authoritative query path. Construct with
 // NewServer; obtain the HTTP handler with Handler (used by Run for the HTTPS
 // listener and by tests via httptest).
 type Server struct {
-	// dns is the shared authoritative query path. It is held as the dns.Handler
-	// interface (server.Server satisfies it) since only ServeDNS is invoked,
+	// dns is the shared authoritative query path. It is held as the QueryHandler
+	// interface (server.Server satisfies it) since only Handle is invoked,
 	// which also lets tests inject a stub to exercise the empty-capture guard.
-	dns     dns.Handler
+	dns     QueryHandler
 	cfg     *shadowdnscfg.DoHConfig
 	metrics dohMetrics
 	logger  *zap.Logger
@@ -249,8 +256,10 @@ func (s *Server) handlePost(w http.ResponseWriter, r *http.Request) {
 // query path via a synthetic writer carrying the HTTP connection's source IP,
 // and writes the wire-format response with a TTL-bounded cache header.
 func (s *Server) serve(w http.ResponseWriter, r *http.Request, raw []byte) {
-	req := new(dns.Msg)
-	if err := req.Unpack(raw); err != nil {
+	// Msg.Data starts with room for the TCP length prefix.
+	req := &dns.Msg{Data: make([]byte, dns.MsgPrefixSize+len(raw))}
+	copy(req.Data[dns.MsgPrefixSize:], raw)
+	if err := dnsutil.UnpackRequest(req); err != nil {
 		http.Error(w, "malformed DNS message", http.StatusBadRequest)
 		return
 	}
@@ -259,7 +268,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request, raw []byte) {
 	s.dispatch(rw, req)
 
 	if len(rw.packed) == 0 {
-		// ServeDNS always writes a response on every path; an empty capture
+		// Handle always writes a response on every path; an empty capture
 		// means an internal failure (e.g. Pack error) rather than a client
 		// error.
 		s.logger.Warn("doh: query path produced no response")
@@ -291,14 +300,10 @@ func setCacheControl(h http.Header, m *dns.Msg) {
 // well-formed REFUSED response rather than entering the transfer path.
 func (s *Server) dispatch(rw *responseWriter, req *dns.Msg) {
 	if isZoneTransferQuery(req) {
-		refused := new(dns.Msg)
-		refused.SetReply(req)
-		refused.RecursionAvailable = false
-		refused.Rcode = dns.RcodeRefused
-		_ = rw.WriteMsg(refused)
+		_ = rw.WriteMsg(dnsutil.Reply(req, dns.RcodeRefused))
 		return
 	}
-	s.dns.ServeDNS(rw, req)
+	s.dns.Handle(rw, req)
 }
 
 // minAnswerTTL returns the smallest TTL among the response Answer records, or
@@ -309,9 +314,9 @@ func minAnswerTTL(m *dns.Msg) uint32 {
 	if m == nil || len(m.Answer) == 0 {
 		return 0
 	}
-	min := m.Answer[0].Header().Ttl
+	min := m.Answer[0].Header().TTL
 	for _, rr := range m.Answer[1:] {
-		if ttl := rr.Header().Ttl; ttl < min {
+		if ttl := rr.Header().TTL; ttl < min {
 			min = ttl
 		}
 	}
@@ -325,7 +330,7 @@ func isZoneTransferQuery(req *dns.Msg) bool {
 	if len(req.Question) != 1 {
 		return false
 	}
-	switch req.Question[0].Qtype {
+	switch dns.RRToType(req.Question[0]) {
 	case dns.TypeAXFR, dns.TypeIXFR:
 		return true
 	}

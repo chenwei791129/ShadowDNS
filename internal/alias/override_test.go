@@ -3,7 +3,8 @@ package alias
 import (
 	"testing"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
+	"codeberg.org/miekg/dns/rdata"
 
 	"github.com/chenwei791129/ShadowDNS/internal/zone"
 )
@@ -508,14 +509,14 @@ func TestResolve_CNAMEFollowing_WildcardInZone(t *testing.T) {
 
 func cnameWithTTL(owner, target string, ttl uint32) *dns.CNAME {
 	return &dns.CNAME{
-		Hdr:    dns.RR_Header{Name: owner, Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: ttl},
-		Target: target,
+		Hdr:   dns.Header{Name: owner, Class: dns.ClassINET, TTL: ttl},
+		CNAME: rdata.CNAME{Target: target},
 	}
 }
 
 func aWithTTL(owner, ip string, ttl uint32) *dns.A {
 	rr := newA(owner, ip)
-	rr.Hdr.Ttl = ttl
+	rr.Hdr.TTL = ttl
 	return rr
 }
 
@@ -551,14 +552,14 @@ func TestResolveCNAMEFallbackCollapse_RecordsOwnerCaseTTLAndImmutability(t *test
 	if a.Hdr.Name != "WwW.BaCkup.Com." {
 		t.Errorf("owner = %q, want on-wire qname WwW.BaCkup.Com.", a.Hdr.Name)
 	}
-	if a.Hdr.Ttl != 60 {
-		t.Errorf("TTL = %d, want 60 (min of 300,60,600)", a.Hdr.Ttl)
+	if a.Hdr.TTL != 60 {
+		t.Errorf("TTL = %d, want 60 (min of 300,60,600)", a.Hdr.TTL)
 	}
 	if rrs[0] == stored[0] {
 		t.Error("returned record is the zone-stored pointer; must be a copy")
 	}
-	if stored[0].Header().Name != "pool-a.root.com." || stored[0].Header().Ttl != 600 {
-		t.Errorf("zone-stored record mutated: owner=%q ttl=%d", stored[0].Header().Name, stored[0].Header().Ttl)
+	if stored[0].Header().Name != "pool-a.root.com." || stored[0].Header().TTL != 600 {
+		t.Errorf("zone-stored record mutated: owner=%q ttl=%d", stored[0].Header().Name, stored[0].Header().TTL)
 	}
 }
 
@@ -608,8 +609,8 @@ func TestResolveCNAMEFallbackCollapse_TailTemplatedTarget(t *testing.T) {
 		if cn.Hdr.Name != "www.example.net." {
 			t.Errorf("owner = %q, want www.example.net.", cn.Hdr.Name)
 		}
-		if cn.Hdr.Ttl != 120 {
-			t.Errorf("TTL = %d, want 120 (min of 300,120)", cn.Hdr.Ttl)
+		if cn.Hdr.TTL != 120 {
+			t.Errorf("TTL = %d, want 120 (min of 300,120)", cn.Hdr.TTL)
 		}
 		if cn.Target != "www.example.net.cdn-vendor.example.org." {
 			t.Errorf("target = %q, want www.example.net.cdn-vendor.example.org.", cn.Target)
@@ -682,8 +683,8 @@ func TestResolveExactCollapse_DirectCNAME(t *testing.T) {
 		if cn.Target != "cdn.external-vendor.example.org." {
 			t.Errorf("target = %q, want cdn.external-vendor.example.org.", cn.Target)
 		}
-		if cn.Hdr.Ttl != 60 {
-			t.Errorf("TTL = %d, want 60 (min of 300,60)", cn.Hdr.Ttl)
+		if cn.Hdr.TTL != 60 {
+			t.Errorf("TTL = %d, want 60 (min of 300,60)", cn.Hdr.TTL)
 		}
 	})
 }
@@ -737,8 +738,8 @@ func TestResolveWildcardCollapse_WildcardCNAMEStart(t *testing.T) {
 	if a.Hdr.Name != "HoSt.w.BaCkup.Com." {
 		t.Errorf("owner = %q, want on-wire qname HoSt.w.BaCkup.Com.", a.Hdr.Name)
 	}
-	if a.Hdr.Ttl != 300 {
-		t.Errorf("TTL = %d, want 300 (min of 300,600)", a.Hdr.Ttl)
+	if a.Hdr.TTL != 300 {
+		t.Errorf("TTL = %d, want 300 (min of 300,600)", a.Hdr.TTL)
 	}
 	if storedWildcard[0].Header().Name != "*.w.root.com." {
 		t.Errorf("zone-stored wildcard owner mutated to %q", storedWildcard[0].Header().Name)
@@ -790,9 +791,8 @@ func TestResolveWildcardCollapse_PlainQtypeMatchesResolveWildcard(t *testing.T) 
 
 func newNSEC(owner, next string) *dns.NSEC {
 	return &dns.NSEC{
-		Hdr:        dns.RR_Header{Name: owner, Rrtype: dns.TypeNSEC, Class: dns.ClassINET, Ttl: 300},
-		NextDomain: next,
-		TypeBitMap: []uint16{dns.TypeA},
+		Hdr:  dns.Header{Name: owner, Class: dns.ClassINET, TTL: 300},
+		NSEC: rdata.NSEC{NextDomain: next, TypeBitMap: []uint16{dns.TypeA}},
 	}
 }
 

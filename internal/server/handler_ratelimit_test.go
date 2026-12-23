@@ -1,15 +1,16 @@
 package server
 
 import (
-	"errors"
 	"net"
 	"strconv"
 	"testing"
 
+	dnsv2 "codeberg.org/miekg/dns"
 	"github.com/miekg/dns"
 
 	"github.com/chenwei791129/ShadowDNS/internal/config"
 	"github.com/chenwei791129/ShadowDNS/internal/ratelimit"
+	"github.com/chenwei791129/ShadowDNS/internal/testdns"
 	"github.com/chenwei791129/ShadowDNS/internal/zone"
 )
 
@@ -39,16 +40,12 @@ func (w *countingWriter) LocalAddr() net.Addr {
 	return &net.TCPAddr{IP: ip, Port: 53}
 }
 func (w *countingWriter) RemoteAddr() net.Addr { return w.addr() }
-func (w *countingWriter) WriteMsg(m *dns.Msg) error {
+func (w *countingWriter) WriteMsg(m *dnsv2.Msg) error {
+	resp, _, err := testdns.Response(m)
 	w.writeCount++
-	w.last = m
-	return nil
+	w.last = resp
+	return err
 }
-func (w *countingWriter) Write(b []byte) (int, error) { w.writeCount++; return len(b), nil }
-func (w *countingWriter) Close() error                { return nil }
-func (w *countingWriter) TsigStatus() error           { return errors.New("not signed") }
-func (w *countingWriter) TsigTimersOnly(bool)         {}
-func (w *countingWriter) Hijack()                     {}
 
 // newRateLimitServer builds a single-view server for the example.com root zone
 // and attaches the given limiter (nil ⇒ unconfigured). With no rrs it serves
@@ -93,7 +90,7 @@ func TestServerRateLimitWiring(t *testing.T) {
 		srv := newRateLimitServer(t, l)
 		w := &countingWriter{udp: true}
 		for i := 0; i < 20; i++ {
-			srv.ServeDNS(w, aQuery())
+			srv.Handle(w, testdns.Request(aQuery()))
 		}
 		if w.writeCount != 1 {
 			t.Errorf("delivered = %d, want 1 (first allowed, rest dropped over UDP)", w.writeCount)
@@ -107,7 +104,7 @@ func TestServerRateLimitWiring(t *testing.T) {
 		srv := newRateLimitServer(t, l)
 		w := &countingWriter{udp: false}
 		for i := 0; i < 20; i++ {
-			srv.ServeDNS(w, aQuery())
+			srv.Handle(w, testdns.Request(aQuery()))
 		}
 		if w.writeCount != 20 {
 			t.Errorf("delivered = %d, want 20 (TCP bypasses limiting)", w.writeCount)
@@ -124,14 +121,14 @@ func TestServerRateLimitWiring(t *testing.T) {
 		// FORMERR: malformed query with zero questions.
 		formerr := buildServeDNSRequest("", dns.TypeA, dns.ClassINET, dns.OpcodeQuery, 0)
 		wf := &countingWriter{udp: true}
-		srv.ServeDNS(wf, formerr)
+		srv.Handle(wf, testdns.Request(formerr))
 		if wf.writeCount != 1 || wf.last.Rcode != dns.RcodeFormatError {
 			t.Errorf("FORMERR path: writeCount=%d rcode=%d, want 1 / FORMERR", wf.writeCount, rcodeOf(wf.last))
 		}
 		// NOTIMP: unsupported opcode.
 		notimp := buildServeDNSRequest("www.example.com.", dns.TypeA, dns.ClassINET, dns.OpcodeStatus, 1)
 		wn := &countingWriter{udp: true}
-		srv.ServeDNS(wn, notimp)
+		srv.Handle(wn, testdns.Request(notimp))
 		if wn.writeCount != 1 || wn.last.Rcode != dns.RcodeNotImplemented {
 			t.Errorf("NOTIMP path: writeCount=%d rcode=%d, want 1 / NOTIMP", wn.writeCount, rcodeOf(wn.last))
 		}
@@ -141,7 +138,7 @@ func TestServerRateLimitWiring(t *testing.T) {
 		srv := newRateLimitServer(t, nil)
 		w := &countingWriter{udp: true}
 		for i := 0; i < 20; i++ {
-			srv.ServeDNS(w, aQuery())
+			srv.Handle(w, testdns.Request(aQuery()))
 		}
 		if w.writeCount != 20 {
 			t.Errorf("delivered = %d, want 20 (no limiting when unconfigured)", w.writeCount)
@@ -168,7 +165,7 @@ func TestRateLimiterAtomicPointer(t *testing.T) {
 		}
 		w := &countingWriter{udp: true}
 		for i := 0; i < 20; i++ {
-			srv.ServeDNS(w, aQuery())
+			srv.Handle(w, testdns.Request(aQuery()))
 		}
 		if w.writeCount != 20 {
 			t.Errorf("delivered = %d, want 20 (no limiting when Load() is nil)", w.writeCount)
@@ -186,7 +183,7 @@ func TestRateLimiterAtomicPointer(t *testing.T) {
 		}
 		w := &countingWriter{udp: true}
 		for i := 0; i < 20; i++ {
-			srv.ServeDNS(w, aQuery())
+			srv.Handle(w, testdns.Request(aQuery()))
 		}
 		if w.writeCount != 1 {
 			t.Errorf("delivered = %d, want 1 (limiter installed via Store takes effect)", w.writeCount)
@@ -205,7 +202,7 @@ func TestServerRateLimit_WildcardFloodAggregates(t *testing.T) {
 		w := &countingWriter{udp: true}
 		for i := 0; i < 20; i++ {
 			q := buildServeDNSRequest("r"+strconv.Itoa(i)+".example.com.", qtype, dns.ClassINET, dns.OpcodeQuery, 1)
-			srv.ServeDNS(w, q)
+			srv.Handle(w, testdns.Request(q))
 		}
 		return w.writeCount
 	}
@@ -242,7 +239,7 @@ func TestServerRateLimit_WildcardFloodAggregates(t *testing.T) {
 		)
 		w := &countingWriter{udp: true}
 		for _, n := range []string{"a.example.com.", "b.example.com.", "c.example.com."} {
-			srv.ServeDNS(w, buildServeDNSRequest(n, dns.TypeA, dns.ClassINET, dns.OpcodeQuery, 1))
+			srv.Handle(w, testdns.Request(buildServeDNSRequest(n, dns.TypeA, dns.ClassINET, dns.OpcodeQuery, 1)))
 		}
 		// Three distinct real names → three separate accounts, each allows its
 		// first response → all delivered. Proves non-wildcard keying is unchanged.

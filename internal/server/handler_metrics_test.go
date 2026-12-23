@@ -22,7 +22,7 @@ func serveWithMetrics(t *testing.T, ecsEnabled bool, st ServerState, req *dns.Ms
 	srv.Metrics = m
 	srv.ECSEnabled = ecsEnabled
 	w := &recordingWriter{}
-	srv.ServeDNS(w, req)
+	srv.Handle(w, ecsRequest(req))
 	resp := new(dns.Msg)
 	if err := resp.Unpack(w.Packed); err != nil {
 		t.Fatalf("unpack response: %v", err)

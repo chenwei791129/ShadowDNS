@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
 )
 
 func writeTempFile(t *testing.T, content string) string {
@@ -115,14 +115,14 @@ host IN TXT "at-overridden"
 	if firstRR.RR.Header().Name != "backup.example." {
 		t.Errorf("firstRR owner = %q, want backup.example.", firstRR.RR.Header().Name)
 	}
-	if firstRR.RR.Header().Ttl != 600 {
-		t.Errorf("firstRR TTL = %d, want 600", firstRR.RR.Header().Ttl)
+	if firstRR.RR.Header().TTL != 600 {
+		t.Errorf("firstRR TTL = %d, want 600", firstRR.RR.Header().TTL)
 	}
 	if secondRR.RR.Header().Name != "host.sub.backup.example." {
 		t.Errorf("secondRR owner = %q, want host.sub.backup.example.", secondRR.RR.Header().Name)
 	}
-	if secondRR.RR.Header().Ttl != 120 {
-		t.Errorf("secondRR TTL = %d, want 120", secondRR.RR.Header().Ttl)
+	if secondRR.RR.Header().TTL != 120 {
+		t.Errorf("secondRR TTL = %d, want 120", secondRR.RR.Header().TTL)
 	}
 }
 

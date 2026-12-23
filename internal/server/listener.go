@@ -7,8 +7,6 @@ import (
 	"net"
 	"sync"
 	"syscall"
-
-	"github.com/miekg/dns"
 )
 
 // Bind binds a single UDP/TCP address. It is a thin wrapper over BindMany
@@ -69,6 +67,12 @@ func (s *Server) bindPair(addr string) (listenerPair, error) {
 		return listenerPair{}, fmt.Errorf("bind UDP %s: %w", addr, err)
 	}
 
+	conn := pc.(*net.UDPConn)
+	if err := setUDPSourceControl(conn); err != nil {
+		_ = pc.Close()
+		return listenerPair{}, fmt.Errorf("bind UDP %s: %w", addr, err)
+	}
+
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		_ = pc.Close()
@@ -77,21 +81,8 @@ func (s *Server) bindPair(addr string) (listenerPair, error) {
 
 	pair := listenerPair{
 		addr: addr,
-		udp: &dns.Server{
-			PacketConn:   pc,
-			Net:          "udp",
-			Handler:      s,
-			UDPSize:      dns.DefaultMsgSize,
-			ReadTimeout:  0,
-			WriteTimeout: 0,
-		},
-		tcp: &dns.Server{
-			Listener:     ln,
-			Net:          "tcp",
-			Handler:      s,
-			ReadTimeout:  0,
-			WriteTimeout: 0,
-		},
+		udp:  newUDPServer(conn, s),
+		tcp:  newTCPServer(ln, s),
 	}
 	return pair, nil
 }
@@ -148,13 +139,13 @@ func (s *Server) Serve(ctx context.Context) error {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			if err := pair.udp.ActivateAndServe(); err != nil {
+			if err := pair.udp.serve(ctx); err != nil {
 				errCh <- fmt.Errorf("UDP listener %s: %w", pair.addr, err)
 			}
 		}()
 		go func() {
 			defer wg.Done()
-			if err := pair.tcp.ActivateAndServe(); err != nil {
+			if err := pair.tcp.serve(); ctx.Err() == nil {
 				errCh <- fmt.Errorf("TCP listener %s: %w", pair.addr, err)
 			}
 		}()
@@ -186,37 +177,22 @@ func (s *Server) Serve(ctx context.Context) error {
 // shutdownListeners closes every bound listener. Safe to call multiple
 // times and safe on a Server with no listeners. Used by Serve on exit
 // and when BindMany is invoked on a Server that already holds listeners.
-//
-// We close the underlying PacketConn / net.Listener directly *in addition
-// to* calling dns.Server.Shutdown, because Shutdown only closes the socket
-// if the server was previously started via ActivateAndServe. When BindMany
-// is called twice in rapid succession (e.g. a misbehaving test or future
-// reload-rebind attempt), the first batch was bound but never activated,
-// so Shutdown is a no-op and the kernel socket leaks unless we close it
-// here. Close() is idempotent enough — a second close returns an error
-// that we discard.
 func (s *Server) shutdownListeners() {
 	var wg sync.WaitGroup
 	for i := range s.listeners {
 		pair := &s.listeners[i]
 		if pair.udp != nil {
 			wg.Add(1)
-			go func(srv *dns.Server) {
+			go func(srv *udpServer) {
 				defer wg.Done()
-				_ = srv.Shutdown()
-				if srv.PacketConn != nil {
-					_ = srv.PacketConn.Close()
-				}
+				srv.shutdown()
 			}(pair.udp)
 		}
 		if pair.tcp != nil {
 			wg.Add(1)
-			go func(srv *dns.Server) {
+			go func(srv *tcpServer) {
 				defer wg.Done()
-				_ = srv.Shutdown()
-				if srv.Listener != nil {
-					_ = srv.Listener.Close()
-				}
+				srv.shutdown()
 			}(pair.tcp)
 		}
 	}
@@ -236,8 +212,8 @@ func (s *Server) Start(ctx context.Context, listenAddr string) error {
 func (s *Server) UDPAddrs() []net.Addr {
 	out := make([]net.Addr, 0, len(s.listeners))
 	for i := range s.listeners {
-		if s.listeners[i].udp != nil && s.listeners[i].udp.PacketConn != nil {
-			out = append(out, s.listeners[i].udp.PacketConn.LocalAddr())
+		if s.listeners[i].udp != nil {
+			out = append(out, s.listeners[i].udp.conn.LocalAddr())
 		}
 	}
 	return out
@@ -248,8 +224,8 @@ func (s *Server) UDPAddrs() []net.Addr {
 func (s *Server) TCPAddrs() []net.Addr {
 	out := make([]net.Addr, 0, len(s.listeners))
 	for i := range s.listeners {
-		if s.listeners[i].tcp != nil && s.listeners[i].tcp.Listener != nil {
-			out = append(out, s.listeners[i].tcp.Listener.Addr())
+		if s.listeners[i].tcp != nil {
+			out = append(out, s.listeners[i].tcp.ln.Addr())
 		}
 	}
 	return out

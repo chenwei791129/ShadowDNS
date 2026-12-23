@@ -3,16 +3,20 @@ package transfer
 import (
 	"errors"
 	"net"
+	"net/netip"
 	"runtime"
 	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
+	"codeberg.org/miekg/dns/rdata"
 	"go.uber.org/zap"
+
+	"github.com/chenwei791129/ShadowDNS/internal/dnsutil"
 )
 
-// abortingResponseWriter is a fake dns.ResponseWriter that fails its WriteMsg
+// abortingResponseWriter is a fake dnsutil.ResponseWriter that fails its WriteMsg
 // after a configurable number of successful writes, simulating a transfer peer
 // that aborts the connection mid-stream. It exercises only our streamAXFR; it
 // does not stand in for any real network behavior of the DNS library.
@@ -55,11 +59,11 @@ func (w *abortingResponseWriter) Hijack()             {}
 // runStreamAXFRWithTimeout drives streamAXFR in a goroutine and reports whether
 // it returned before the timeout. A false result means streamAXFR is hung
 // (e.g. a producer send blocked because the consumer goroutine already exited).
-func runStreamAXFRWithTimeout(t *testing.T, w dns.ResponseWriter, soa *dns.SOA, records []dns.RR, timeout time.Duration) bool {
+func runStreamAXFRWithTimeout(t *testing.T, w dnsutil.ResponseWriter, soa *dns.SOA, records []dns.RR, timeout time.Duration) bool {
 	t.Helper()
 
 	req := new(dns.Msg)
-	req.SetAxfr(soa.Hdr.Name)
+	req.Question = []dns.RR{dnsutil.NewQuestion(soa.Hdr.Name, dns.TypeAXFR)}
 
 	done := make(chan struct{})
 	go func() {
@@ -81,15 +85,13 @@ func runStreamAXFRWithTimeout(t *testing.T, w dns.ResponseWriter, soa *dns.SOA, 
 // forever on a send to a channel whose consumer goroutine has already exited.
 func TestStreamAXFR_PeerAbortMidStreamDoesNotHang(t *testing.T) {
 	soa := &dns.SOA{
-		Hdr:    dns.RR_Header{Name: "example.com.", Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: 3600},
-		Ns:     "ns1.example.com.",
-		Mbox:   "admin.example.com.",
-		Serial: 2024010101,
+		Hdr: dns.Header{Name: "example.com.", Class: dns.ClassINET, TTL: 3600},
+		SOA: rdata.SOA{Ns: "ns1.example.com.", Mbox: "admin.example.com.", Serial: 2024010101},
 	}
 	records := []dns.RR{
 		&dns.A{
-			Hdr: dns.RR_Header{Name: "www.example.com.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
-			A:   net.ParseIP("192.0.2.1"),
+			Hdr: dns.Header{Name: "www.example.com.", Class: dns.ClassINET, TTL: 300},
+			A:   rdata.A{Addr: netip.MustParseAddr("192.0.2.1")},
 		},
 	}
 
@@ -113,15 +115,13 @@ func TestStreamAXFR_PeerAbortMidStreamDoesNotHang(t *testing.T) {
 // grow the live goroutine count without bound.
 func TestStreamAXFR_RepeatedAbortsDoNotLeakGoroutines(t *testing.T) {
 	soa := &dns.SOA{
-		Hdr:    dns.RR_Header{Name: "example.com.", Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: 3600},
-		Ns:     "ns1.example.com.",
-		Mbox:   "admin.example.com.",
-		Serial: 2024010101,
+		Hdr: dns.Header{Name: "example.com.", Class: dns.ClassINET, TTL: 3600},
+		SOA: rdata.SOA{Ns: "ns1.example.com.", Mbox: "admin.example.com.", Serial: 2024010101},
 	}
 	records := []dns.RR{
 		&dns.A{
-			Hdr: dns.RR_Header{Name: "www.example.com.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
-			A:   net.ParseIP("192.0.2.1"),
+			Hdr: dns.Header{Name: "www.example.com.", Class: dns.ClassINET, TTL: 300},
+			A:   rdata.A{Addr: netip.MustParseAddr("192.0.2.1")},
 		},
 	}
 
@@ -143,15 +143,13 @@ func TestStreamAXFR_RepeatedAbortsDoNotLeakGoroutines(t *testing.T) {
 // goroutine must be recovered so the call returns and the process keeps running.
 func TestStreamAXFR_PanicDuringTransferIsRecovered(t *testing.T) {
 	soa := &dns.SOA{
-		Hdr:    dns.RR_Header{Name: "example.com.", Rrtype: dns.TypeSOA, Class: dns.ClassINET, Ttl: 3600},
-		Ns:     "ns1.example.com.",
-		Mbox:   "admin.example.com.",
-		Serial: 2024010101,
+		Hdr: dns.Header{Name: "example.com.", Class: dns.ClassINET, TTL: 3600},
+		SOA: rdata.SOA{Ns: "ns1.example.com.", Mbox: "admin.example.com.", Serial: 2024010101},
 	}
 	records := []dns.RR{
 		&dns.A{
-			Hdr: dns.RR_Header{Name: "www.example.com.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300},
-			A:   net.ParseIP("192.0.2.1"),
+			Hdr: dns.Header{Name: "www.example.com.", Class: dns.ClassINET, TTL: 300},
+			A:   rdata.A{Addr: netip.MustParseAddr("192.0.2.1")},
 		},
 	}
 

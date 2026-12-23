@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	dnsv2 "codeberg.org/miekg/dns"
 	"github.com/maxmind/mmdbwriter"
 	"github.com/maxmind/mmdbwriter/mmdbtype"
 	"github.com/miekg/dns"
@@ -28,6 +29,7 @@ import (
 	"github.com/chenwei791129/ShadowDNS/internal/config"
 	"github.com/chenwei791129/ShadowDNS/internal/logging"
 	"github.com/chenwei791129/ShadowDNS/internal/server"
+	"github.com/chenwei791129/ShadowDNS/internal/testdns"
 	"github.com/chenwei791129/ShadowDNS/internal/zone"
 )
 
@@ -551,7 +553,7 @@ func reloadQuery(t *testing.T, srv *server.Server, qname string, qtype uint16) *
 	m.RecursionDesired = false
 
 	rw := &testResponseWriter{}
-	srv.ServeDNS(rw, m)
+	srv.Handle(rw, testdns.Request(m))
 	if rw.msg == nil {
 		t.Fatal("ServeDNS did not write a response")
 	}
@@ -1239,11 +1241,10 @@ func (w *testResponseWriter) LocalAddr() net.Addr {
 func (w *testResponseWriter) RemoteAddr() net.Addr {
 	return &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 12345}
 }
-func (w *testResponseWriter) WriteMsg(msg *dns.Msg) error { w.msg = msg; return nil }
-func (w *testResponseWriter) Write([]byte) (int, error)   { return 0, nil }
-func (w *testResponseWriter) Close() error                { return nil }
-func (w *testResponseWriter) TsigStatus() error           { return nil }
-func (w *testResponseWriter) TsigTimersOnly(bool)         {}
+func (w *testResponseWriter) WriteMsg(m *dnsv2.Msg) (err error) {
+	w.msg, _, err = testdns.Response(m)
+	return err
+}
 
 // ---------------------------------------------------------------------------
 // --reload-verify flag tests
@@ -1359,7 +1360,6 @@ func TestReloadSubcommand(t *testing.T) {
 		}
 	})
 }
-func (w *testResponseWriter) Hijack() {}
 
 // ---------------------------------------------------------------------------
 // --log-file flag and SIGUSR1 reopen
@@ -1611,7 +1611,7 @@ func TestSIGHUP_DoesNotReopenLogFile(t *testing.T) {
 func makeRootZoneWithGlue(origin, mname string, nsTargets []string,
 	glueA, glueAAAA map[string][]string) *zone.Zone {
 	z := &zone.Zone{Origin: origin}
-	z.AddRR(&dns.SOA{
+	z.AddRR(testdns.RR(&dns.SOA{
 		Hdr: dns.RR_Header{
 			Name:   origin,
 			Rrtype: dns.TypeSOA,
@@ -1621,9 +1621,9 @@ func makeRootZoneWithGlue(origin, mname string, nsTargets []string,
 		Ns:     mname,
 		Mbox:   "hostmaster." + origin,
 		Serial: 1,
-	})
+	}))
 	for _, ns := range nsTargets {
-		z.AddRR(&dns.NS{
+		z.AddRR(testdns.RR(&dns.NS{
 			Hdr: dns.RR_Header{
 				Name:   origin,
 				Rrtype: dns.TypeNS,
@@ -1631,11 +1631,11 @@ func makeRootZoneWithGlue(origin, mname string, nsTargets []string,
 				Ttl:    3600,
 			},
 			Ns: ns,
-		})
+		}))
 	}
 	for host, ips := range glueA {
 		for _, ip := range ips {
-			z.AddRR(&dns.A{
+			z.AddRR(testdns.RR(&dns.A{
 				Hdr: dns.RR_Header{
 					Name:   host,
 					Rrtype: dns.TypeA,
@@ -1643,12 +1643,12 @@ func makeRootZoneWithGlue(origin, mname string, nsTargets []string,
 					Ttl:    3600,
 				},
 				A: net.ParseIP(ip).To4(),
-			})
+			}))
 		}
 	}
 	for host, ips := range glueAAAA {
 		for _, ip := range ips {
-			z.AddRR(&dns.AAAA{
+			z.AddRR(testdns.RR(&dns.AAAA{
 				Hdr: dns.RR_Header{
 					Name:   host,
 					Rrtype: dns.TypeAAAA,
@@ -1656,7 +1656,7 @@ func makeRootZoneWithGlue(origin, mname string, nsTargets []string,
 					Ttl:    3600,
 				},
 				AAAA: net.ParseIP(ip),
-			})
+			}))
 		}
 	}
 	return z

@@ -9,9 +9,11 @@ import (
 	"strings"
 	"testing"
 
+	dnsv2 "codeberg.org/miekg/dns"
 	"github.com/miekg/dns"
 	"go.uber.org/zap"
 
+	"github.com/chenwei791129/ShadowDNS/internal/dnsutil"
 	"github.com/chenwei791129/ShadowDNS/internal/server"
 	"github.com/chenwei791129/ShadowDNS/internal/zone"
 )
@@ -478,7 +480,7 @@ func TestJSON_V2SerializationContract(t *testing.T) {
 }
 
 func TestBuildJSONResponse_EmptySectionsAreArrays(t *testing.T) {
-	resp := buildJSONResponse(new(dns.Msg))
+	resp := buildJSONResponse(new(dnsv2.Msg))
 	if resp.Question == nil || resp.Answer == nil {
 		t.Fatalf("empty sections must be non-nil arrays: Question=%#v Answer=%#v", resp.Question, resp.Answer)
 	}
@@ -557,11 +559,11 @@ func TestJSON_UnparseableECSReturns400(t *testing.T) {
 	}
 }
 
-// stubNoWriteHandler is a dns.Handler that never writes a response, modeling
+// stubNoWriteHandler is a QueryHandler that never writes a response, modeling
 // an internal failure so the empty-capture 500 guard can be exercised.
 type stubNoWriteHandler struct{}
 
-func (stubNoWriteHandler) ServeDNS(dns.ResponseWriter, *dns.Msg) {}
+func (stubNoWriteHandler) Handle(dnsutil.ResponseWriter, *dnsv2.Msg) {}
 
 func TestJSON_EmptyCaptureReturns500(t *testing.T) {
 	s := &Server{dns: stubNoWriteHandler{}, cfg: testDoHConfig(), logger: zap.NewNop()}
@@ -612,5 +614,14 @@ func TestAcceptsDNSJSON(t *testing.T) {
 				t.Errorf("acceptsDNSJSON(%q) = %v, want %v", tt.accept, got, tt.want)
 			}
 		})
+	}
+}
+
+func TestRDATAText_BackslashInDecodedValue(t *testing.T) {
+	rr := new(dnsv2.CAA)
+	rr.Tag = "issue"
+	rr.Value = `a\b"c`
+	if got, want := rdataText(rr), `0 issue "a\\b\"c"`; got != want {
+		t.Errorf("rdataText = %s, want %s", got, want)
 	}
 }

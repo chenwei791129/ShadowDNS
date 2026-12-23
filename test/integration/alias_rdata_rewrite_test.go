@@ -8,6 +8,7 @@ import (
 
 	"github.com/chenwei791129/ShadowDNS/internal/config"
 	"github.com/chenwei791129/ShadowDNS/internal/server"
+	"github.com/chenwei791129/ShadowDNS/internal/testdns"
 	"github.com/chenwei791129/ShadowDNS/internal/view"
 	"github.com/chenwei791129/ShadowDNS/internal/zone"
 )
@@ -76,7 +77,7 @@ func TestAliasRDATARewrite_TemplatedCNAME(t *testing.T) {
 func newRootZoneWithCNAME(t *testing.T, origin, owner, target string) *zone.Zone {
 	t.Helper()
 	z := &zone.Zone{Origin: origin, Role: zone.RoleRoot}
-	z.AddRR(&dns.SOA{
+	z.AddRR(testdns.RR(&dns.SOA{
 		Hdr: dns.RR_Header{
 			Name:   origin,
 			Rrtype: dns.TypeSOA,
@@ -90,8 +91,8 @@ func newRootZoneWithCNAME(t *testing.T, origin, owner, target string) *zone.Zone
 		Retry:   900,
 		Expire:  604800,
 		Minttl:  300,
-	})
-	z.AddRR(&dns.CNAME{
+	}))
+	z.AddRR(testdns.RR(&dns.CNAME{
 		Hdr: dns.RR_Header{
 			Name:   owner,
 			Rrtype: dns.TypeCNAME,
@@ -99,6 +100,6 @@ func newRootZoneWithCNAME(t *testing.T, origin, owner, target string) *zone.Zone
 			Ttl:    300,
 		},
 		Target: target,
-	})
+	}))
 	return z
 }

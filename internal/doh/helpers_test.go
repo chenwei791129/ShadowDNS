@@ -11,6 +11,7 @@ import (
 	"github.com/chenwei791129/ShadowDNS/internal/config"
 	"github.com/chenwei791129/ShadowDNS/internal/server"
 	"github.com/chenwei791129/ShadowDNS/internal/shadowdnscfg"
+	"github.com/chenwei791129/ShadowDNS/internal/testdns"
 	"github.com/chenwei791129/ShadowDNS/internal/view"
 	"github.com/chenwei791129/ShadowDNS/internal/zone"
 )
@@ -39,9 +40,9 @@ func makeA(name, ip string, ttl uint32) *dns.A {
 
 func buildRootZone(origin string, rrs ...dns.RR) *zone.Zone {
 	z := &zone.Zone{Origin: origin, Role: zone.RoleRoot}
-	z.AddRR(makeSOA(origin))
+	z.AddRR(testdns.RR(makeSOA(origin)))
 	for _, rr := range rrs {
-		z.AddRR(rr)
+		z.AddRR(testdns.RR(rr))
 	}
 	return z
 }

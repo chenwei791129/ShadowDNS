@@ -2,9 +2,8 @@ package prunebackup
 
 import (
 	"slices"
-	"strings"
 
-	"github.com/miekg/dns"
+	"codeberg.org/miekg/dns"
 
 	"github.com/chenwei791129/ShadowDNS/internal/dnsutil"
 )
@@ -38,7 +37,7 @@ func buildRRSetIndex(rrs []dns.RR) rrsetIndex {
 	for _, rr := range rrs {
 		key := rrsetKey{
 			Owner: dnsutil.LookupKey(rr.Header().Name),
-			Rtype: rr.Header().Rrtype,
+			Rtype: dns.RRToType(rr),
 		}
 		idx[key] = append(idx[key], rr)
 	}
@@ -101,16 +100,13 @@ func rrsetEqual(a, b []dns.RR) bool {
 	return slices.Equal(ka, kb)
 }
 
-// canonicalRDataList reduces each RR to its rdata form by stripping the
-// header prefix. Type is implicit in the grouping (rrsetEqual is only
-// called on two RRSets sharing the same (owner, type)), so dropping type
-// alongside owner/TTL/class is safe. miekg's RR_Header.String() is the
-// exact header prefix of rr.String(), giving a reliable strip with no
-// fragile field counting.
+// canonicalRDataList reduces each RR to its rdata in presentation form. Type is
+// implicit in the grouping (rrsetEqual is only called on two RRSets sharing the
+// same (owner, type)).
 func canonicalRDataList(rrs []dns.RR) []string {
 	out := make([]string, 0, len(rrs))
 	for _, rr := range rrs {
-		out = append(out, strings.TrimPrefix(rr.String(), rr.Header().String()))
+		out = append(out, rr.Data().String())
 	}
 	return out
 }
