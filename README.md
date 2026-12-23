@@ -12,9 +12,9 @@ An authoritative DNS server with first-class zone aliasing for memory-efficient 
 
 ## Why ShadowDNS?
 
-Hosting many backup domains on BIND requires loading one complete zone copy per backup per view. In a typical split-horizon deployment with 3,000 backup domains across 7 views, that means roughly 21,000 redundant zone copies in memory — each backup a near-identical replica of its root domain, differing only in the zone name. At an average zone size of 10 KB, this accounts for approximately 210 MB of memory that carries no useful information.
+Hosting many backup domains on BIND requires loading one complete zone copy per backup per view. In a split-horizon deployment, the number of redundant copies grows with both the number of backup domains and the number of views — each backup a near-identical replica of its root domain, differing only in the zone name.
 
-ShadowDNS eliminates this waste through zone aliasing. Only root domains are fully loaded into memory. Backup domains are represented by a pointer to their root, and all queries against a backup zone are served on the fly via in-bailiwick rewriting: the answer looks exactly as if a complete backup zone had been loaded, but the server retains only one authoritative copy of the underlying data. In the reference deployment, this reduces memory usage by approximately 80% compared to the equivalent BIND master.
+ShadowDNS eliminates this waste through zone aliasing. Only root domains are fully loaded into memory. Backup domains are represented by a pointer to their root, and all queries against a backup zone are served on the fly via in-bailiwick rewriting: the answer looks exactly as if a complete backup zone had been loaded, but the server retains only one authoritative copy of the underlying data. The memory saved depends on how many backup domains and views you serve and how many override records they need.
 
 The design goal is transparent compatibility: clients querying backup domains see no difference in responses; existing BIND slaves continue to receive AXFR as before; and the management system that generates `named.conf` and zone files requires no changes. ShadowDNS reads your existing configuration files directly.
 
@@ -371,7 +371,7 @@ view "view-other" {
 
 ShadowDNS v1 is a foundation implementation. The config loader, zone parser, view matcher, alias resolver, DNS server, zone transfer, and integration test suite are complete.
 
-This software has not yet been deployed to production. Integration testing against a production-scale dataset (12,000+ zone files across 7 views) is planned before any production cutover. See the full architectural decisions and four-phase migration plan at [openspec/changes/shadowdns-foundation/design.md](openspec/changes/shadowdns-foundation/design.md).
+This software has not yet been deployed to production. Integration testing against a production-scale dataset is planned before any production cutover. See the full architectural decisions and four-phase migration plan at [openspec/changes/shadowdns-foundation/design.md](openspec/changes/shadowdns-foundation/design.md).
 
 Design decisions:
 
@@ -437,6 +437,26 @@ When NOTIFY is disabled, ShadowDNS builds no NOTIFY messages, spawns no goroutin
 3. Otherwise, NOTIFY defaults to enabled (preserving pre-existing behaviour)
 
 The flag is intentionally "set-only" — `--no-notify` can only disable NOTIFY. To enable NOTIFY when previously disabled, restart the process without the flag. This avoids the confusion of a double-negative "--no-notify=false" appearing to force-enable NOTIFY.
+
+## Development
+
+```bash
+make build                          # host binary in bin/
+make test lint                      # main module
+make benchmark-test benchmark-lint  # benchmark module
+```
+
+Go CLI tools are pinned in separate modules under `tools/`, and the black-box benchmark has its own module in `test/benchmark/`. Neither affects the server's dependencies. Root-module tests and lint do not cover the benchmark module, so run both sets of checks when you change it.
+
+Performance tests run natively on Linux and macOS with generated data:
+
+| Command | Purpose |
+|---------|---------|
+| `make smoke` | Load a small fixture with `--dry-run`. See [Startup Performance Benchmark](docs/benchmark.md). |
+| `make benchmark` | Measure one build. Runs the startup suite by default; set `SUITE` to choose another. See [Native Benchmark](docs/native-benchmark.md). |
+| `make perf-guard` | Compare the working tree with `HEAD`, or with the Git ref in `BASE`. See [Perf-Guard](docs/perf-guard.md). |
+
+Run Perf-Guard before submitting changes to the query path, DNS libraries, Go version, or zone loading and reload. The standard run applies load for 27 minutes, plus setup time. If your changes are already committed, set `BASE` to the commit you branched from; otherwise `HEAD` already contains them. Performance numbers from CI are informational only.
 
 ## License
 

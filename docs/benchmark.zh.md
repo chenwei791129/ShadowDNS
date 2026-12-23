@@ -2,6 +2,19 @@
 
 本文記錄 `--dry-run` 啟動煙霧測試的執行方式與樣本輸出。
 
+## 選擇測試方式
+
+本頁說明如何只載入設定、不提供 DNS 服務。若要測量查詢效能或比較版本，請改用原生效能基準或 Perf-Guard。
+
+| | Dry-run 煙霧測試（本頁） | [原生效能基準](native-benchmark.md) | [Perf-Guard](perf-guard.md) |
+|---|---|---|---|
+| 回答的問題 | 設定能否載入？載入時使用多少記憶體？ | 單一版本的效能如何？ | 變更後是否比基準版本慢？ |
+| 資料 | 你的設定，或內附的小型測試資料 | 產生的合成資料集 | 兩個版本使用相同的合成資料集 |
+| DNS 查詢 | 無，在 listener 啟動前退出 | 抽驗答案；除 startup 外的測試套件還會施加負載 | 對兩個版本輪流施加負載 |
+| 指令 | `make smoke` 或 `--dry-run` | `make benchmark` | `make perf-guard` |
+
+不要跨測試比較載入時間。Dry-run 在設定載入完成後結束，原生效能基準的啟動時間則計算到首次收到正確的 DNS 回應為止。
+
 ## 什麼是 `--dry-run`？
 
 `--dry-run` flag 讓 ShadowDNS 執行完整的載入流程（解析 `named.conf`、讀取所有 zone 檔、載入 GeoIP mmdb），但在啟動 UDP/TCP listener **之前**即退出並印出摘要。適用於：
@@ -45,7 +58,7 @@ level=INFO msg="dry-run: configuration loaded successfully" views=N zones=M
 ./scripts/smoke.sh
 ```
 
-## 樣本輸出（2026-04-13，Apple Silicon，testdata/integration 固件）
+## 樣本輸出（2026-04-13，Apple Silicon，testdata/integration 測試資料）
 
 執行環境：macOS Darwin 24.6.0，Apple M 系列，Go 1.25.6
 
@@ -71,7 +84,7 @@ time=2026-04-13T23:28:01.558+08:00 level=INFO msg="dry-run: configuration loaded
 
 ## 注意事項
 
-- **此固件極小**：僅有 2 個 view × 2 個 zone（1 root + 1 backup），記憶體幾乎全由 Go runtime 佔用。
-- **正式部署規模估算**：依照 Context 中的數字（3,600 root domains × 7 views，平均 zone 10 KB），ShadowDNS 預計僅載入 root zones（不重複載入 backup），記憶體約為 `3,600 × 7 × 10 KB ≈ 252 MB` 加上 GeoIP mmdb（約 60–80 MB），合計約 **330–350 MB**，相較 BIND 的 ~630 MB（含冗餘 backup）節省約 45–50%。
+- **此測試資料極小**：僅有 2 個 view × 2 個 zone（1 root + 1 backup），記憶體幾乎全由 Go runtime 佔用。
+- **無法從 zone 檔案大小推算記憶體用量**：RSS 還會受到紀錄數量與類型、名稱長度、別名設定、GeoIP 資料庫及 Go runtime 影響。若要了解記憶體如何隨規模變化，請使用[原生效能基準](native-benchmark.md)，以合成資料實測 RSS。
 - 實際生產記憶體必須以生產規模設定檔實測；`--dry-run` 提供基線，實際監聽後 Go runtime 可能因 goroutine stack 等因素略增。
 - 建議在 CI 加入 `./scripts/smoke.sh` 步驟，確保每次合併後設定檔能正確載入。

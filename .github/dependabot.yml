@@ -1,7 +1,12 @@
 version: 2
 updates:
   - package-ecosystem: gomod
-    directory: /
+    directories:
+      - /
+      - /tools/golangci-lint
+      - /tools/nfpm
+      - /tools/dnspyre
+      - /test/benchmark
     schedule:
       interval: weekly
     commit-message:

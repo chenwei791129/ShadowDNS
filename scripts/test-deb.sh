@@ -8,7 +8,7 @@
 # Usage:
 #   ./scripts/test-deb.sh
 #
-# Requirements: Go toolchain, podman or docker, nfpm (go tool).
+# Requirements: Go toolchain and podman or docker.
 set -euo pipefail
 
 # Auto-detect container runtime: prefer podman, fall back to docker.
@@ -45,7 +45,7 @@ make build-linux
 # (instead of going through `make deb`) only to customize the output filename
 # via --target.
 make completions
-go tool nfpm package --packager deb --target "$DEB_NAME"
+go tool -modfile=tools/nfpm/go.mod nfpm package --packager deb --target "$DEB_NAME"
 
 # -------------------------------------------------------------------
 # Step 3: Generate testdata with mock GeoIP

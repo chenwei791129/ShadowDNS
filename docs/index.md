@@ -8,7 +8,7 @@ ShadowDNS is an authoritative DNS server whose core feature is **zone aliasing**
 
 ## Why ShadowDNS?
 
-When serving a large number of backup domains on BIND, every backup domain requires a full zone copy to be loaded in every view. Take a typical split-horizon deployment as an example — 3,000 backup domains × 7 views — and roughly 21,000 nearly identical zone copies exist in memory, differing only in the zone name. With an average zone size of 10 KB, this amounts to about 210 MB of memory overhead carrying no useful information whatsoever.
+When serving a large number of backup domains on BIND, every backup domain requires a full zone copy to be loaded in every view. In a split-horizon deployment, the number of redundant copies grows with both the number of backup domains and the number of views, and these nearly identical copies differ only in the zone name.
 
 ShadowDNS eliminates this waste through zone aliasing:
 
@@ -16,7 +16,7 @@ ShadowDNS eliminates this waste through zone aliasing:
 - A backup domain is just a pointer to the root.
 - Queries against a backup zone are rewritten on the fly via **in-bailiwick rewriting**: the response looks exactly the same as if a complete backup zone had been loaded, but the server keeps only a single copy of the authoritative data.
 
-In the reference deployment, memory usage is reduced by about **80%** compared with an equivalent BIND master.
+The memory saved depends on how many backup domains and views you serve and how many override records they need. To measure memory use at different scales, run the [native benchmark](native-benchmark.md).
 
 ## Design Goal: Transparent Compatibility
 
@@ -56,7 +56,7 @@ In the reference deployment, memory usage is reduced by about **80%** compared w
 | Recursion                          | Configurable  | Always off |
 
 !!! note "Project status"
-    ShadowDNS is currently in the v0.x experimental stage and has not been deployed to production. Before switching production traffic over, the plan is to complete integration testing with a production-scale dataset (7 views, 12,000+ zone files).
+    ShadowDNS is currently in the v0.x experimental stage and has not been deployed to production. Before switching production traffic over, the plan is to complete integration testing with a production-scale dataset.
 
 ## Next Steps
 

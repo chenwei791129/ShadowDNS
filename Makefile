@@ -48,7 +48,54 @@ test: ## Run unit tests with the race detector
 	go test -race -count=1 ./...
 
 lint: ## Run golangci-lint
-	go tool golangci-lint run ./...
+	go tool -modfile=tools/golangci-lint/go.mod golangci-lint run ./...
+
+.PHONY: benchmark benchmark-dnspyre benchmark-generate benchmark-compare perf-guard benchmark-test benchmark-lint
+
+benchmark benchmark-generate: export PROFILE ?= small
+benchmark benchmark-generate: export MODE ?= alias
+benchmark benchmark-generate: export SEED ?= 42
+
+benchmark: export SUITE ?= startup
+benchmark: build ## Measure SUITE=startup|throughput|capacity|reload|soak|all (all excludes soak; reload needs CHANGE_PERCENT)
+	go -C test/benchmark build -o "$$PWD/$(BIN_DIR)/benchmark" .
+	set -e; set --; \
+	case "$$SUITE" in throughput|capacity|reload|soak|all) \
+		if [ -z "$$DNSPYRE" ]; then \
+			DNSPYRE="$$PWD/$(BIN_DIR)/dnspyre"; \
+			./tools/dnspyre/build.sh "$$DNSPYRE"; \
+		fi; \
+		set -- --dnspyre "$$DNSPYRE" $${SCENARIO:+--scenario="$$SCENARIO"} \
+			$${DISTRIBUTION:+--distribution="$$DISTRIBUTION"} $${TRANSPORT:+--transport="$$TRANSPORT"} \
+			$${CONCURRENCY:+--concurrency="$$CONCURRENCY"} $${RATE:+--rate="$$RATE"} \
+			$${DURATION:+--duration="$$DURATION"} $${WARMUP:+--warmup="$$WARMUP"} \
+			$${MAX_RATE:+--max-rate="$$MAX_RATE"} $${CHANGE_PERCENT:+--change-percent="$$CHANGE_PERCENT"} ;; \
+	esac; \
+	exec $(BIN_DIR)/benchmark run --suite "$$SUITE" --binary "$(BINARY)" \
+		--profile "$$PROFILE" --mode "$$MODE" --seed "$$SEED" --output "$$OUTPUT" "$$@"
+
+benchmark-dnspyre: ## Build the patched load generator at bin/dnspyre
+	@mkdir -p $(BIN_DIR)
+	./tools/dnspyre/build.sh "$$PWD/$(BIN_DIR)/dnspyre"
+
+benchmark-compare: ## Compare BASE=HEAD to CANDIDATE=WORKTREE or Git refs (PRESET=quick|standard|full)
+	@./scripts/benchmark-compare.sh
+
+perf-guard: benchmark-compare ## Run the local performance gate (default: standard)
+
+benchmark-generate: export OUTPUT ?= benchmark-results/$(PROFILE)-$(MODE)-$(SEED)
+
+# Resolve relative output paths from the repo root, not the nested module.
+benchmark-generate: ## Generate a synthetic DNS dataset (PROFILE, MODE, SEED, OUTPUT)
+	case "$$OUTPUT" in /*|'') ;; *) OUTPUT="$$PWD/$$OUTPUT" ;; esac; \
+	go -C test/benchmark run . generate --profile "$$PROFILE" --mode "$$MODE" --seed "$$SEED" \
+		--output "$$OUTPUT"
+
+benchmark-test: ## Run benchmark module tests with the race detector
+	go -C test/benchmark test -race -count=1 ./...
+
+benchmark-lint: ## Run golangci-lint on the benchmark module
+	go -C test/benchmark tool -modfile=../../tools/golangci-lint/go.mod golangci-lint run ./...
 
 smoke: build ## Smoke test the binary with --dry-run
 	@./scripts/smoke.sh
@@ -69,7 +116,7 @@ completions: ## Generate bash/zsh/fish completion files into bin/
 	go run $(CMD_PKG) completion fish > $(BIN_DIR)/shadowdns.fish
 
 deb: build-linux completions ## Build the .deb package via nfpm
-	VERSION=$(VERSION) go tool nfpm package --packager deb
+	VERSION=$(VERSION) go tool -modfile=tools/nfpm/go.mod nfpm package --packager deb
 
 test-deb: ## End-to-end container test of the .deb package
 	@./scripts/test-deb.sh

@@ -1,0 +1,131 @@
+name: Benchmark
+
+# Performance on shared runners is for reference only: a slower result does not
+# fail the job, but wrong answers, invalid measurements and errors do. Use
+# `make perf-guard` locally to decide whether a change is acceptable.
+on:
+  pull_request:
+    branches:
+      - main
+  # Hosted jobs stop after six hours. The full preset needs more than eight
+  # hours of load alone, so run it and the larger profiles locally.
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: Suite to run (all excludes soak and compare)
+        type: choice
+        default: throughput
+        options: [throughput, startup, capacity, reload, soak, all, compare]
+      profile:
+        description: Dataset profile (not used by compare)
+        type: choice
+        default: tiny
+        options: [tiny, small, medium]
+      mode:
+        description: Zone mode; both runs in sequence (not used by compare)
+        type: choice
+        default: both
+        options: [both, alias, standalone]
+      scenario:
+        description: Resolution scenario (throughput only)
+        type: choice
+        default: mixed
+        options:
+          [mixed, direct, cname, multi, nxdomain, nodata, wildcard,
+           aaaa, txt, mx, ns, soa]
+      change_percent:
+        description: Percentage of zone files to change (reload only)
+        type: choice
+        default: "1"
+        options: ["0", "1", "100"]
+      preset:
+        description: Comparison preset (compare only)
+        type: choice
+        default: quick
+        options: [quick, standard]
+      baseline:
+        description: Baseline branch, tag or commit (compare only)
+        type: string
+        default: main
+      candidate:
+        description: Candidate ref; empty uses the selected ref (compare only)
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  # The root module's checks do not cover the nested benchmark module.
+  checks:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-26.04
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: test/benchmark/go.mod
+          cache-dependency-path: |
+            test/benchmark/go.sum
+            tools/dnspyre/go.sum
+            tools/golangci-lint/go.sum
+
+      - name: Build patched dnspyre
+        run: make benchmark-dnspyre
+
+      # Without the path, the dnspyre drain test is skipped.
+      - name: Test benchmark module
+        env:
+          DNSPYRE_DRAIN_BINARY: ${{ github.workspace }}/bin/dnspyre
+        run: make benchmark-test
+
+      - name: Lint benchmark module
+        run: make benchmark-lint
+
+      - name: Test benchmark scripts
+        run: |
+          ./scripts/test-benchmark-compare.sh
+          ./scripts/test-ci-benchmark.sh
+
+  benchmark:
+    runs-on: ubuntu-26.04
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 20 || 180 }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Comparisons need every branch and tag to resolve their refs.
+          fetch-depth: ${{ inputs.suite != 'compare' && 1 || 0 }}
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            test/benchmark/go.sum
+            tools/dnspyre/go.sum
+
+      - name: Run benchmark
+        env:
+          INPUT_SUITE: ${{ inputs.suite }}
+          INPUT_PROFILE: ${{ inputs.profile }}
+          INPUT_MODE: ${{ inputs.mode }}
+          INPUT_SCENARIO: ${{ inputs.scenario }}
+          INPUT_CHANGE_PERCENT: ${{ inputs.change_percent }}
+          INPUT_PRESET: ${{ inputs.preset }}
+          INPUT_BASELINE: ${{ inputs.baseline }}
+          INPUT_CANDIDATE: ${{ inputs.candidate }}
+        run: ./scripts/ci-benchmark.sh
+
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: benchmark-results-${{ github.run_attempt }}
+          path: benchmark-results/
