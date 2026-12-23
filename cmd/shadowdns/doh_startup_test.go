@@ -66,7 +66,7 @@ doh:
 
 	cancel()
 	select {
-	case <-done:
+	case <-done: //nolint:errcheck // only waits for the exit
 	case <-time.After(5 * time.Second):
 		t.Fatal("run did not exit within 5s after cancel")
 	}

@@ -193,7 +193,7 @@ func TestSIGUSR1_ReopensQueryLog(t *testing.T) {
 
 	cancel()
 	select {
-	case <-done:
+	case <-done: //nolint:errcheck // only waits for the exit
 	case <-time.After(2 * time.Second):
 		t.Fatal("run did not exit within 2s after cancel")
 	}
@@ -259,7 +259,7 @@ func TestSIGUSR1_QueryLogOnly_NoMainLogFile(t *testing.T) {
 
 	cancel()
 	select {
-	case <-doneCh:
+	case <-doneCh: //nolint:errcheck // only waits for the exit
 	case <-time.After(2 * time.Second):
 		t.Fatal("run did not exit within 2s after cancel")
 	}
@@ -302,7 +302,7 @@ func TestRotationIgnoredWarning_EmittedOnce(t *testing.T) {
 	go func() { doneCh <- run(ctx, opts) }()
 	waitReady(t, readyCh)
 	cancel()
-	<-doneCh
+	<-doneCh //nolint:errcheck // only waits for the exit
 
 	output := buf.String()
 	// Count occurrences of the rotation warning line. Each warning line
@@ -343,7 +343,7 @@ func TestRotationIgnoredWarning_NotEmittedWhenFalse(t *testing.T) {
 	go func() { doneCh <- run(ctx, opts) }()
 	waitReady(t, readyCh)
 	cancel()
-	<-doneCh
+	<-doneCh //nolint:errcheck // only waits for the exit
 
 	output := buf.String()
 	// Check absence of the specific "BIND rotation parameters" marker.
@@ -701,7 +701,7 @@ func TestReload_QueryLogPathChangeApplied(t *testing.T) {
 
 	cancel()
 	select {
-	case <-doneCh:
+	case <-doneCh: //nolint:errcheck // only waits for the exit
 	case <-time.After(2 * time.Second):
 		t.Fatal("run did not exit within 2s after cancel")
 	}
@@ -780,7 +780,7 @@ func TestReload_QueryLogUntouched_MalformedLogging(t *testing.T) {
 
 	cancel()
 	select {
-	case <-doneCh:
+	case <-doneCh: //nolint:errcheck // only waits for the exit
 	case <-time.After(2 * time.Second):
 		t.Fatal("run did not exit within 2s after cancel")
 	}

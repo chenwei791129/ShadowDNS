@@ -212,7 +212,7 @@ func TestStartupLog_IncludesVersion(t *testing.T) {
 
 	time.Sleep(100 * time.Millisecond)
 	cancel()
-	<-done
+	<-done //nolint:errcheck // only waits for the exit
 
 	output := buf.String()
 	if !strings.Contains(output, "version") {
@@ -780,7 +780,7 @@ func TestSIGHUP_ReloadIntegration(t *testing.T) {
 
 	cancel()
 	select {
-	case <-done:
+	case <-done: //nolint:errcheck // only waits for the exit
 	case <-time.After(2 * time.Second):
 		t.Fatal("run did not exit within 2s after cancel")
 	}
@@ -1090,7 +1090,7 @@ func runRunAndCaptureLogs(t *testing.T, dir string, explicitNoNotify bool) strin
 	cancel()
 
 	select {
-	case <-done:
+	case <-done: //nolint:errcheck // only waits for the exit
 	case <-time.After(2 * time.Second):
 		t.Fatal("run did not return within 2s after context cancellation")
 	}
@@ -1499,7 +1499,7 @@ func TestSIGUSR1_ReopensLogFileAfterRename(t *testing.T) {
 
 	cancel()
 	select {
-	case <-done:
+	case <-done: //nolint:errcheck // only waits for the exit
 	case <-time.After(2 * time.Second):
 		t.Fatal("run did not exit within 2s after cancel")
 	}
@@ -1563,7 +1563,7 @@ func TestSIGUSR1_ReopenFailurePreservesFd(t *testing.T) {
 
 	cancel()
 	select {
-	case <-done:
+	case <-done: //nolint:errcheck // only waits for the exit
 	case <-time.After(2 * time.Second):
 		t.Fatal("run did not exit within 2s after cancel")
 	}
@@ -1595,7 +1595,7 @@ func TestSIGHUP_DoesNotReopenLogFile(t *testing.T) {
 
 	cancel()
 	select {
-	case <-done:
+	case <-done: //nolint:errcheck // only waits for the exit
 	case <-time.After(2 * time.Second):
 		t.Fatal("run did not exit within 2s after cancel")
 	}
@@ -2038,7 +2038,7 @@ func runUntilReadyObserved(t *testing.T, opts runOptions) (*observer.ObservedLog
 	return logs, func() {
 		cancel()
 		select {
-		case <-done:
+		case <-done: //nolint:errcheck // only waits for the exit
 		case <-time.After(2 * time.Second):
 			t.Fatal("run did not return within 2s after cancel")
 		}
