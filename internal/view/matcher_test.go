@@ -524,7 +524,7 @@ func TestMatcher_ZeroClientIP_DoesNotPanic(t *testing.T) {
 	}
 }
 
-// --- ordered first-match + negation semantics (task 3.1) ---------------------
+// --- ordered first-match + negation semantics ---------------------
 
 // negElem wraps a leaf predicate in a negated element.
 func negElem(r config.MatchRule) config.Element {
@@ -648,7 +648,7 @@ func TestMatcher_UndefinedReferenceNeverMatches(t *testing.T) {
 	}
 }
 
-// --- built-in ACLs (task 2.2) ------------------------------------------------
+// --- built-in ACLs ------------------------------------------------
 
 // TestMatcher_BuiltinNoneNeverMatches verifies `none` never fires.
 func TestMatcher_BuiltinNoneNeverMatches(t *testing.T) {

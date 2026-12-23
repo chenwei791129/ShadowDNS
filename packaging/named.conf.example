@@ -8,7 +8,7 @@
 // configuration across three files:
 //
 //   - named.conf          — this file: only the two include directives below
-//   - named.conf.options  — the global options{} (and logging{}) block
+//   - named.conf.options  — the global options{} block
 //   - named.conf.local    — the zone views
 //
 // Includes are resolved relative to this file's directory; adjust the paths

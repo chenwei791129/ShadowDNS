@@ -154,7 +154,7 @@ Host bits beyond the prefix are masked automatically (e.g. `198.51.100.5/24` bec
 
 ## TLS and certificates
 
-The DoH listener serves TLS with a certificate issued **for the IP address** (`acme.ip`), obtained automatically via ACME HTTP-01 validation using the Let's Encrypt short-lived certificate profile (~6-day validity). ShadowDNS auto-renews the certificate well before expiry and hot-swaps it into the running listener **without restarting** — in-flight and subsequent connections pick up the new certificate transparently.
+ShadowDNS automatically obtains a TLS certificate **for the IP address** (`acme.ip`) via ACME HTTP-01. It uses Let's Encrypt's short-lived profile (about six days). Renewal starts when one third of the certificate's lifetime remains, about two days before expiry. If renewal fails, ShadowDNS retries every 10 minutes. Subsequent TLS handshakes use the new certificate **without restarting** the listener or interrupting existing connections.
 
 Because the certificate is bound to the IP rather than a hostname, clients connect to the IP directly (as in the curl examples above).
 
@@ -230,6 +230,8 @@ DoH uses two TCP ports with very different exposure requirements:
 
 - **Port 80** (`acme.http01_listen`) **must be reachable from the public Internet** so the ACME server can complete HTTP-01 validation. This responder is ShadowDNS's only fully public HTTP surface, so it is hardened to answer exactly one kind of request: a GET for a live challenge token returns `200` with the key authorization; **every other request is dropped at the connection level** — no HTTP response is sent at all (no `404`, no `301` redirect), the client just sees a reset/EOF. See [ACME HTTP-01 listener hardening](#acme-http-01-listener-hardening). It carries no DNS data.
 - **Port 443** (`listen`, the DoH service) **should be restricted by firewall to trusted source IPs**. It does **not** need to be reachable by the ACME server, only by the operators who use it to verify records.
+
+If either listener fails at startup or later, DoH stops until you restart ShadowDNS. The log shows `DoH server exited with error`. DNS over UDP and TCP keeps running.
 
 A typical deployment opens port 80 to the world (challenge-only) and limits port 443 to a small allowlist of operator addresses.
 

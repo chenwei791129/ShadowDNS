@@ -38,9 +38,9 @@ Client query
 [ Zone Lookup ]
      |   Finds the matching owner entry in the selected view's in-memory
      |   zone tree (a map[ownerName][]RR). O(1) lookup per owner name.
-     |   If no exact match is found, wildcard matching per RFC 4592 is
-     |   attempted: labels are stripped left-to-right until a `*.<parent>`
-     |   entry is found or an existing name blocks the search (ENT rule).
+     |   If no exact match is found, wildcard matching is attempted:
+     |   labels are stripped left-to-right until a `*.<parent>` entry is
+     |   found or a name with records of its own blocks the search.
      |
      v
 [ In-Bailiwick Rewrite ]
@@ -54,11 +54,11 @@ Client query
 Response sent to client
 ```
 
-**View Matcher**: Each view's `match-clients` block is compiled into an ordered rule slice at startup. Rules are evaluated left to right; the first rule that matches the client's source IP determines the view. If no view matches, the server returns REFUSED. GeoIP lookups use MaxMind's mmdb format read directly into memory; the mmdb files are re-opened on every SIGHUP reload, so MaxMind's monthly updates take effect without a process restart.
+**View Matcher**: Each view's `match-clients` block is compiled into an ordered rule slice at startup. Rules are evaluated left to right; the first rule that matches the client's source IP determines the view. If no view matches, the server returns REFUSED. GeoIP lookups use memory-mapped MaxMind mmdb files. Each SIGHUP reload reopens them, so monthly updates take effect without a restart.
 
 **Alias Resolver**: At query time, the resolver performs a longest-suffix match against the alias map (built from the `aliases` section of `shadowdns.yaml` at startup). A backup zone entry is a thin pointer — the resolver strips the backup suffix, replaces it with the root suffix, and hands the rewritten name to the zone lookup. The original backup name is retained so the rewrite stage can restore it.
 
-**Zone Lookup**: Zone data is stored as `map[viewName]map[zoneName]*Zone`. Each `Zone` holds a `map[ownerName][]dns.RR`. All structures are read-only after startup; no locking is required on the read path. When an exact match returns no records, the server falls back to wildcard matching per RFC 4592: it strips one DNS label at a time from the query name and probes for a `*.<parent>` entry in the map, stopping at the zone origin or at an existing name that blocks further traversal (the empty non-terminal rule). Backup override records (TXT, MX, SRV from a backup zone's own file, if provided) are stored separately and merged in after the root lookup.
+**Zone Lookup**: Zone data is stored as `map[viewName]map[zoneName]*Zone`. Each `Zone` holds a `map[ownerName][]dns.RR`. All structures are read-only after startup; no locking is required on the read path. When an exact match returns no records, the server falls back to wildcard matching: it strips one DNS label at a time from the query name and probes for a `*.<parent>` entry in the map, stopping at the zone origin or at a parent name that has records of its own. Backup override records (TXT, MX, SRV from a backup zone's own file, if provided) are stored separately and replace the root's record set when the query matches their name and type exactly.
 
 **In-Bailiwick Rewrite**: The rewrite rule is intentionally conservative. Owner names are always rewritten (they are always in-bailiwick by definition). RDATA names are rewritten only when they point into the root zone — ensuring that the rewritten name will also resolve correctly through the same alias mechanism. A/AAAA records carry IP addresses and are never rewritten. TXT RDATA is opaque and is never rewritten, even if it contains a string that matches the root domain name.
 
@@ -67,12 +67,12 @@ Response sent to client
 ### Supported
 
 - **BIND `named.conf` drop-in** — point `--named-conf` at an existing `/etc/bind/named.conf` (Debian-idiomatic `include` split and all) and ShadowDNS loads it directly. Constructs ShadowDNS does not act on are handled under a tiered tolerance contract (silent / INFO / WARN / fail-closed): unsupported zone types and recursion/DNSSEC directives are skipped and logged, not fatal, so a real BIND config still starts. Access control is governed by a fail-closed doctrine — an unevaluable `match-clients` element matches nothing rather than everyone. See [docs/migration.md](docs/migration.md) and [docs/configuration/named-conf.md](docs/configuration/named-conf.md)
-- `named.conf` options block (`directory`, `geoip-directory`, `listen-on`, `listen-on-v6`, `allow-transfer`, `recursion`, `minimal-responses`, `version`, `hostname`, `transfer-format`, `notify`)
+- `named.conf` options block (`directory`, `geoip-directory`, `listen-on`, `listen-on-v6`, `allow-transfer`, `recursion`, `minimal-responses`, `version`, `hostname`, `transfer-format`, `notify`, `pid-file`, `rate-limit`); `recursion`, `minimal-responses`, `version`, `hostname` and `transfer-format` are accepted but have no effect
 - `listen-on { any; }` and explicit IPv4 address lists from `named.conf` are honored via per-address binding. Individual bind failures (e.g. a `127.0.0.x` alias occupied by `systemd-resolved`) log a warning and are skipped; the server starts as long as at least one listener binds. See [docs/migration.md](docs/migration.md) for the precedence rules between `--listen` and `listen-on`
-- `listen-on-v6` from `named.conf` drives IPv6 listeners using the same per-address binding model as IPv4. Supported tokens: `any` (enumerates local IPv6 interface addresses, excluding link-local `fe80::/10` addresses that require a zone index, but including loopback `::1`), `none`, and explicit IPv6 address literals (e.g. `2001:db8::1`). IPv6 is opt-in: an absent `listen-on-v6` stanza yields no IPv6 listener, keeping IPv4-only deployments unchanged. Unsupported tokens (IPv4 literals, exclusion `!addr`, ACL names, `port N`) are logged at WARN and skipped non-fatally. `--listen` accepts IPv6 bracket literals (e.g. `[::1]:5353`); with the `:PORT` short form the resolved listener set is the union of `listen-on` (IPv4) and `listen-on-v6` (IPv6) addresses, IPv4 first
+- `listen-on-v6` binds each IPv6 address individually, like `listen-on` for IPv4. It accepts `none`, explicit IPv6 addresses (e.g. `2001:db8::1`) and `any` (all local IPv6 interface addresses, including `::1` but excluding link-local `fe80::/10` addresses that require a zone index). IPv6 is opt-in: omitting `listen-on-v6` leaves IPv4-only deployments unchanged. ShadowDNS logs unsupported tokens (IPv4 literals, `!addr`, ACL names) at WARN and skips them without stopping startup. `--listen` accepts bracketed IPv6 addresses (e.g. `[::1]:5353`); `:PORT` uses the combined addresses from `listen-on` and `listen-on-v6`, IPv4 first
 - `view "<name>" { match-clients { ... }; ... }` with first-match semantics
 - `match-clients` rule types: `geoip country <ISO-2>`, `geoip asnum "AS<N> <description>"`, bare IPv4 address, IPv4 CIDR prefix, `any`
-- Wildcard record matching per RFC 4592 — closest-encloser algorithm with empty non-terminal (ENT) blocking, CNAME wildcard synthesis, and correct owner name rewriting in responses
+- Wildcard record matching based on RFC 4592 (unlike the RFC, a name without records of its own does not block a wildcard), CNAME wildcard synthesis, and correct owner name rewriting in responses
 - Zone files in RFC 1035 master file format (`$TTL`, `$ORIGIN`, `@`, multi-line `(...)`, `;` comments)
 - `$INCLUDE` / `$include` directive with both bare path (`$include /path/to/file`) and BIND-style double-quoted path (`$include "/path/to/file"`); the directive name is case-insensitive. Both forms also work inside included fragments. Limitation: the path itself MUST NOT contain whitespace, even when quoted
 - `type master;` zones
@@ -81,7 +81,7 @@ Response sent to client
 - `allow-transfer` ACL enforcement
 - Split-horizon responses (different answers per view for the same query)
 - SOA inheritance for backup zones (serial tracks the root zone; slaves detect changes correctly)
-- BIND9-compatible query logging — parses the standard `logging{}` block (`channel` with `file`/`severity`/`print-*` plus `category queries`) and appends one line per view-matched query in BIND's exact queries-category format, so existing downstream log parsers keep working unchanged. Rotation is handled by logrotate + SIGUSR1 (BIND's built-in `versions`/`size` parameters are ignored with a warning); the file reopens alongside `--log-file` on SIGUSR1. SIGHUP reload re-applies `logging{}` changes — path and `print-*` option edits take effect without a restart, and SIGUSR1 reopen semantics are unchanged
+- BIND9-compatible query logging — parses the standard `logging{}` block (`channel` with `file`/`severity`/`print-*` plus `category queries`) and writes one line per view-matched query in BIND's queries-category format, so existing log parsers keep working. Use logrotate and SIGUSR1 for rotation; ShadowDNS ignores BIND's `versions`/`size` parameters with a warning. SIGHUP applies path and `print-*` changes without a restart. SIGUSR1 still reopens both the query log and `--log-file`
 - EDNS0 OPT echo (RFC 6891) — responses to EDNS queries carry an OPT record (version 0, 1232-byte UDP payload size per DNS Flag Day 2020); unsupported EDNS versions receive BADVERS
 - DNS Cookies (RFC 7873, answer-only) — queries carrying a COOKIE option receive a full cookie in the response (client cookie echo + server cookie in the RFC 9018 interoperable format, SipHash-2-4). The 128-bit secret is generated at startup, held in memory only, and survives SIGHUP reloads. Cookies are never required: there is no enforcement mode and BADCOOKIE is never returned; malformed COOKIE options get FORMERR per RFC 7873 §5.2.2. Matches BIND 9.11+ default behavior
 - EDNS Client Subnet (ECS, RFC 7871) — opt-in via `--ecs-enable` (default off). When enabled, a valid ECS option drives GeoIP view selection (country/ASN rules) instead of the resolver's source IP, improving geo accuracy for queries arriving via public resolvers; IP/CIDR ACL rules always evaluate the real source IP, so a forged ECS option can never select an ACL-protected view. Responses echo the ECS option with a scope equal to the source prefix length, and client opt-out (source prefix length 0) is honored. When disabled, ECS options in queries are ignored and responses never carry one — matching BIND, which does not support ECS
@@ -143,19 +143,19 @@ Supported sub-options (defaults align with BIND):
 
 | Sub-option            | Notes                                                                                         |
 |-----------------------|-----------------------------------------------------------------------------------------------|
-| `responses-per-second`  | Max response rate per client prefix                                                         |
+| `responses-per-second`  | Max rate of ordinary answers per client prefix and name                                     |
 | `referrals-per-second`  | Parsed for BIND compatibility; never triggers (ShadowDNS is authoritative-only and emits no referral responses) |
 | `nodata-per-second`     | Max NODATA response rate                                                                    |
 | `nxdomains-per-second`  | Max NXDOMAIN response rate                                                                  |
 | `errors-per-second`     | Max error response rate (SERVFAIL, REFUSED, etc.)                                           |
-| `all-per-second`        | Global cap across all response categories                                                   |
+| `all-per-second`        | Combined cap per client prefix, all categories                                                |
 | `window`                | Tracking window in seconds                                                                  |
 | `slip`                  | Fraction of rate-limited responses answered with a truncated reply instead of dropped       |
 | `ipv4-prefix-length`    | IPv4 prefix length for client grouping                                                      |
 | `ipv6-prefix-length`    | IPv6 prefix length for client grouping                                                      |
 | `exempt-clients`        | ACL of clients exempt from rate limiting                                                    |
-| `log-only`              | Log drops without actually dropping responses                                               |
-| `max-table-size`        | Maximum number of tracked client prefixes                                                   |
+| `log-only`              | Count limited responses in metrics without dropping or truncating them                      |
+| `max-table-size`        | Approximate limit on tracked accounts                                                       |
 | `min-table-size`        | Minimum table allocation size                                                               |
 
 `qps-scale` is **not supported** — it is warned and ignored.
@@ -186,7 +186,7 @@ ShadowDNS reads the directory from `geoip-directory` in `named.conf` (e.g., `/us
 /usr/local/share/GeoIP/GeoLite2-ASN.mmdb
 ```
 
-Download these from [MaxMind](https://dev.maxmind.com/geoip/geolite2-free-geolocation-data). ShadowDNS will refuse to start if either file is missing. If no view uses `geoip country` / `geoip asnum` rules, leave `geoip-directory` unset and skip this step — ShadowDNS starts without any mmdb files.
+Download these from [MaxMind](https://dev.maxmind.com/geoip/geolite2-free-geolocation-data). ShadowDNS refuses to start if either database is missing. Commercial `GeoIP2-*` files take precedence. If no view uses `geoip country` or `geoip asnum` rules, leave `geoip-directory` unset to start without mmdb files.
 
 **4. Run ShadowDNS.**
 
@@ -222,7 +222,7 @@ Use an exact version tag or digest in production. See the [Installation guide](d
 | Flag              | Default | Required | Description                                              |
 |-------------------|---------|----------|----------------------------------------------------------|
 | `--named-conf`    | —       | Yes      | Path to `named.conf`. The `geoip-directory` option inside this file controls where mmdb files are read from. |
-| `--config`        | —       | Yes      | Path to the unified ShadowDNS YAML config (`aliases` + `ephemeral_api` sections). See schema below. |
+| `--config`        | —       | Yes      | Path to the unified ShadowDNS YAML config (`aliases`, `ephemeral_api` and `doh` sections). See schema below. |
 | `--listen`        | `:53`   | No       | UDP/TCP listen address. Accepts any `host:port` form.    |
 | `--metrics-addr`  | `:9153` | No       | Prometheus `/metrics` HTTP listen address. Empty string disables. |
 | `--pprof-enable`  | `false` | No       | Expose Go pprof profiling endpoints under `/debug/pprof/` on the metrics HTTP server. Requires `--metrics-addr` to be non-empty. Read only at startup — SIGHUP reload does not change its value; restart the process to toggle. **Only enable on a trusted network or with a loopback/localhost bind**: pprof has no authentication, returns debugger-grade runtime state, and the CPU/trace profile endpoints can be used to stall the process for the requested duration. |
@@ -255,19 +255,21 @@ shadowdns prune-backup \
 
 ### shadowdns.yaml schema
 
-`shadowdns.yaml` is a single YAML document with two optional top-level sections:
-`aliases` (backup → root map) and `ephemeral_api` (HTTP API for short-lived TXT
-records). Any other top-level key is rejected at startup (strict decoding).
+`shadowdns.yaml` is a single YAML document with three optional top-level sections:
+`aliases` (backup → root map), `ephemeral_api` (HTTP API for short-lived TXT
+records) and `doh` ([DNS-over-HTTPS](docs/guides/doh.md)). Any other top-level key is rejected at startup (strict decoding).
 
 ```yaml
 # shadowdns.yaml
 
 aliases:
   example.com:
-    - backup-example.com
-    - mirror-example.com
-  another-root.com:
-    - backup-another.com
+    members:
+      - backup.example.net
+      - mirror.example.net
+  example.org:
+    members:
+      - backup.example.org
 
 ephemeral_api:
   listen: "127.0.0.1:8053"
@@ -278,11 +280,11 @@ ephemeral_api:
 ```
 
 `aliases` rules:
-- Each key is a root domain; the value is a list of its backup domains.
+- Each key is a root domain; the value is an object whose `members` list names its backup domains.
 - A backup domain may appear at most once across all roots (after normalization).
 - A backup domain cannot equal its root (self-alias is rejected).
 - Domains not listed here are treated as independent root zones and are loaded in full.
-- Backup zones may optionally provide their own zone file containing TXT, MX, or SRV override records. A, AAAA, CNAME, NS, and SOA records in a backup zone file are discarded with a warning — those record types are always inherited from the root.
+- Backup zones can supply TXT, MX or SRV overrides in their own zone files. ShadowDNS discards A, AAAA, CNAME, NS and SOA records in these files because it always inherits them from the root. One INFO line per zone summarizes the discarded records.
 
 `ephemeral_api` fields:
 - `listen` (required) — `host:port` the API server binds to.
@@ -301,20 +303,20 @@ the Unix time of the most recent successful configuration load (initialised at
 startup), enabling `time() - <gauge>` staleness alerts.
 
 > **Breaking change since v0.x:** the previous `--aliases` CLI flag and
-> `aliases.yaml` file have been removed. Migration is mechanical: take the
-> entries from the old `aliases.yaml` (root → [backups] format) and move them
-> under the `aliases:` section of the new `shadowdns.yaml`.
+> `aliases.yaml` file have been removed. Move the entries under
+> the `aliases:` section of the new `shadowdns.yaml` and put each list of backup
+> domains under `members:`. The old list form is rejected.
 
 ### GeoIP databases
 
-The `geoip-directory` option in `named.conf` specifies where ShadowDNS looks for mmdb files. It is optional: when it is unset (absent or empty), no mmdb files are loaded, and startup fails only if some view's `match-clients` uses `geoip country` / `geoip asnum` rules (the error names the first offending view with its source file and line). When `geoip-directory` is set, both files are required:
+`geoip-directory` in `named.conf` tells ShadowDNS where to find mmdb files. If it is absent or empty, ShadowDNS loads no mmdb files. Startup then fails only if a view uses `geoip country` or `geoip asnum` in `match-clients`; the error identifies the first such view, its source file and line. When `geoip-directory` is set, both databases are required:
 
 | File                       | Used for                    |
 |----------------------------|-----------------------------|
-| `GeoLite2-Country.mmdb`    | `geoip country` rules       |
-| `GeoLite2-ASN.mmdb`        | `geoip asnum` rules         |
+| `GeoIP2-Country.mmdb` or `GeoLite2-Country.mmdb` | `geoip country` rules       |
+| `GeoIP2-ASN.mmdb` or `GeoLite2-ASN.mmdb` | `geoip asnum` rules         |
 
-ShadowDNS uses the same data source as BIND's `geoip` module, so GeoIP view assignment will be consistent when running both systems in parallel during migration. The databases are re-opened on every SIGHUP reload — drop in MaxMind's monthly update and send SIGHUP; the `shadowdns_geoip_db_info` gauge reflects the new `build_time` after a successful reload.
+ShadowDNS uses the same data source as BIND's `geoip` module, so GeoIP view assignment will be consistent when running both systems in parallel during migration. The databases are re-opened on every SIGHUP reload — rename MaxMind's monthly update into place (never overwrite a file in use) and send SIGHUP; the `shadowdns_geoip_db_info` gauge reflects the new `build_time` after a successful reload.
 
 ### named.conf example
 
@@ -371,7 +373,7 @@ view "view-other" {
 
 ShadowDNS v1 is a foundation implementation. The config loader, zone parser, view matcher, alias resolver, DNS server, zone transfer, and integration test suite are complete.
 
-This software has not yet been deployed to production. Integration testing against a production-scale dataset is planned before any production cutover. See the full architectural decisions and four-phase migration plan at [openspec/changes/shadowdns-foundation/design.md](openspec/changes/shadowdns-foundation/design.md).
+ShadowDNS has not yet been deployed to production. We plan to run integration tests on a production-scale dataset before cutover. See the [architecture decisions](docs/adr/) and the [four-phase migration plan](docs/migration.md#four-phase-cutover-steps).
 
 Design decisions:
 
@@ -379,7 +381,7 @@ Design decisions:
 
 ## Pre-deployment Checklist
 
-The following items are open questions from [design.md](openspec/changes/shadowdns-foundation/design.md) that **must be verified by ops** before switching production traffic to ShadowDNS.
+**Ops must verify each item** before switching production traffic to ShadowDNS.
 
 ### 1. `view-other` must be the last view in match-clients order
 
@@ -407,11 +409,11 @@ make build
     --dry-run
 ```
 
-A successful exit (code 0) confirms that every zone file parses without error and the GeoIP databases are readable. See [docs/benchmark.md](docs/benchmark.md) for memory profiling guidance.
+A successful exit (code 0) confirms that every loaded zone file parses without error and the GeoIP databases are readable. Zones of a type other than `master`, including `primary`, are skipped, so compare the `zones` count in the summary with the number you expect. See [docs/benchmark.md](docs/benchmark.md) for memory profiling guidance.
 
 ### 4. NOTIFY outbound targets
 
-ShadowDNS sends NOTIFY to the NS records of each zone (BIND default behaviour).
+ShadowDNS sends NOTIFY to the servers in each root zone's apex NS records, except the primary named in its SOA. Backup zones do not send NOTIFY; their secondaries check the serial at the next SOA refresh.
 
 **Glue-only target resolution.** The destination IP for every NOTIFY is taken **exclusively from in-zone glue records** — the A and AAAA records for the NS target name that live inside the same zone file. ShadowDNS does not consult `/etc/resolv.conf`, does not perform recursive lookups, and does not cross-reference other loaded zones when resolving NS target names. This matches BIND9's NOTIFY behaviour and prevents the system resolver from being invoked on hosts that have no outbound DNS path.
 

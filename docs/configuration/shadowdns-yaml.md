@@ -73,7 +73,7 @@ Each key under `aliases` is a root domain; the value is an object:
 | Field | Required | Description |
 |------|------|------|
 | `members` | Yes (must be non-empty) | List of backup domains served by rewriting queries to this root |
-| `rewrite_rdata_labels` | No (default `false`) | When `true`, RDATA name fields (CNAME/SRV targets, NS, MX, PTR, SOA names) get a label-anywhere rewrite — every root-label sequence inside the value is replaced with the backup origin, not just the in-bailiwick suffix. For zones using templated CDN-style targets that embed the root origin as a middle label |
+| `rewrite_rdata_labels` | No (default `false`) | When `true`, replaces the leftmost occurrence of the root origin with the backup origin in RDATA names (such as CNAME and SRV targets, NS, MX and PTR), even when it is not a suffix. SOA names are always rewritten by suffix only. Use this for templated CDN targets that embed the root origin in the middle of a name |
 | `collapse_cname_chain` | No (default `false`) | When `true`, in-zone CNAME chains are collapsed in responses for this root and all of its members — see [CNAME Chain Collapsing](../guides/cname-chain-collapsing.md) |
 
 ### `rewrite_rdata_labels`: `false` vs `true` in practice
@@ -98,7 +98,9 @@ Set `rewrite_rdata_labels: true` whenever a root's records point at templated CD
 - A given backup domain may appear at most once across all roots (after normalization).
 - A backup domain must not equal its root (self-aliases are rejected).
 - Domains not listed here are treated as independent root zones, fully loaded into memory.
-- A backup zone may optionally provide its own zone file containing TXT, MX, and SRV override records. A, AAAA, CNAME, NS, and SOA records in a backup zone file are discarded with a WARN — these types are always inherited from the root.
+- A backup zone can supply TXT, MX and SRV overrides in its own zone file. ShadowDNS discards A, AAAA, CNAME, NS and SOA records in that file because it always inherits them from the root. One INFO line per zone, `backup-override zone: drop summary`, counts discarded records by type; individual records appear at DEBUG.
+- An override replaces the whole record set for that name and type. For example, a backup zone file with one TXT record at the apex hides every apex TXT record of the root, including SPF. Do not use wildcard overrides: wildcard answers ignore them, but AXFR includes them when the root has the same wildcard and type.
+- Names match case-insensitively. Names rewritten from the root use the spelling of the backup domain in this file.
 
 For the query-handling details of zone aliasing, see [Zone Aliasing Internals](../guides/zone-aliasing.md).
 
@@ -149,4 +151,4 @@ SIGHUP re-reads `shadowdns.yaml` and **atomically** replaces the in-memory alias
     - `shadowdns_config_last_reload_success_timestamp_seconds` records the Unix time of the last successful configuration load (initialized at startup); use `time() - <gauge>` for configuration-staleness alerting
 
 !!! warning "Breaking change as of v0.x"
-    The legacy `--aliases` CLI flag and the `aliases.yaml` file have been removed. Migration is mechanical: move the entries from the old `aliases.yaml` (root → [backups] format) under the `aliases:` section of the new `shadowdns.yaml`.
+    The legacy `--aliases` CLI flag and the `aliases.yaml` file have been removed. Move the entries under the `aliases:` section of the new `shadowdns.yaml`, and put each list of backup domains under `members:`. The old list form is rejected.

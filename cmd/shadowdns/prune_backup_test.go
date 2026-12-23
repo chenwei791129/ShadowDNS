@@ -658,9 +658,7 @@ view "view-a" {
 // TestRunPruneBackup_RootLessLogIsSelfExplanatory pins the cmd-level INFO
 // emitted when a (view, backup) pair enters root-less mode. The message
 // must (a) name the (view, backup, root) triple and (b) explicitly state
-// that TXT/MX/SRV are retained without root comparison — the spec
-// `prune-backup-cli/spec.md` requires the entry to communicate "the fact
-// that overridable-type records are retained without root comparison" so
+// that TXT/MX/SRV are retained without root comparison, so
 // operators reading logs do not misinterpret root-less mode as either
 // "compare against root" or "delete everything".
 func TestRunPruneBackup_RootLessLogIsSelfExplanatory(t *testing.T) {

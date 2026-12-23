@@ -100,6 +100,12 @@ plugins:
             "ADR 0001: Benchmark Comparability": ADR 0001：效能比較的可比性
             "ADR 0002: Isolated Go Tools": ADR 0002：隔離 Go 工具
             "ADR 0003: Mixed DNS Workload": ADR 0003：混合 DNS 負載
+            "ADR 0004: Query-Time Zone Aliasing": ADR 0004：查詢時處理 Zone Aliasing
+            "ADR 0005: Tolerant BIND Configuration": ADR 0005：寬鬆讀取 BIND 設定
+            "ADR 0006: All-or-Nothing Reload": ADR 0006：全有或全無的重新載入
+            "ADR 0007: Client-Supplied Addresses": ADR 0007：用戶端自報的位址
+            "ADR 0008: Ephemeral TXT over CNAME": ADR 0008：Ephemeral TXT 優先於 CNAME
+            "ADR 0009: DoH IP Certificates": ADR 0009：DoH IP 憑證
 
 markdown_extensions:
   - admonition
@@ -149,3 +155,9 @@ nav:
           - "ADR 0001: Benchmark Comparability": adr/0001-benchmark-comparability.md
           - "ADR 0002: Isolated Go Tools": adr/0002-isolate-go-tools.md
           - "ADR 0003: Mixed DNS Workload": adr/0003-mixed-dns-workload.md
+          - "ADR 0004: Query-Time Zone Aliasing": adr/0004-query-time-zone-aliasing.md
+          - "ADR 0005: Tolerant BIND Configuration": adr/0005-tolerant-bind-config-strict-access.md
+          - "ADR 0006: All-or-Nothing Reload": adr/0006-all-or-nothing-reload.md
+          - "ADR 0007: Client-Supplied Addresses": adr/0007-client-supplied-addresses.md
+          - "ADR 0008: Ephemeral TXT over CNAME": adr/0008-ephemeral-txt-over-cname.md
+          - "ADR 0009: DoH IP Certificates": adr/0009-doh-ip-certificates.md

@@ -26,15 +26,26 @@ ShadowDNS 把遇到的每個構造分類到四個層級之一 —— **silent**�
 
 完整的逐層分類與逐指令摘要見 [named.conf 相容性](configuration/named-conf.md#分層容忍契約)頁。對你的生產設定跑 `--dry-run`，即可看到 ShadowDNS 究竟跳過哪些指令、各記在哪個層級（見下方 Phase 0）。
 
+!!! warning "請將 `type primary` 改為 `type master`"
+    ShadowDNS 會略過 `type` 指定為 `master` 以外的 zone，包括 BIND 中同義的 `primary`。此時會記錄一行 INFO，但 `--dry-run` 仍以結束碼 0 結束。
+
+### 回應差異
+
+- **委派：** ShadowDNS 不回傳 referral。已委派子 zone 底下的名稱，與上層 zone 的其他名稱處理方式相同：依上層 zone 中的紀錄（例如 glue）或 wildcard 回應，否則回應 NXDOMAIN 或 NODATA。
+- **CNAME 與其他紀錄並存：** 同一名稱（包括 zone apex）可同時有 CNAME 與其他類型的紀錄，不會觸發警告。ShadowDNS 會優先回傳指定類型的紀錄，找不到時才回傳 CNAME。啟用 [CNAME 鏈收合](guides/cname-chain-collapsing.md)時，CNAME 本身可能會隱藏。
+- **Wildcard：** 名稱已有其他類型的紀錄時，查詢缺少的類型仍會得到 wildcard 答案。例如同時有 `host TXT` 與 `* A` 時，查詢 `host A` 會得到 wildcard 的位址，BIND 則回應 NODATA。
+- **大型 UDP 回應：** 回應超過 client 宣告的 EDNS 大小（沒有 EDNS 時為 512 bytes）就會截斷並設 TC=1，client 必須改用 TCP 重試。
+- **無效的選項：** `version`、`minimal-responses` 等設定可以載入，但不會生效。請見[支援的 options 指令](configuration/named-conf.md#支援的-options-指令)。
+
 ### 存取控制模型差異
 
 ShadowDNS 的存取控制模型與 BIND 有一個切換前必須內化的差異：
 
 - **view 的選擇靠 `match-clients`。** ShadowDNS 以 first-match 順序評估各 view 的 `match-clients` address-match-list，將查詢路由到 view —— 與 BIND 完全一致。這是 ShadowDNS 在應答查詢時唯一採用的 client 分類機制。
-- **options 範圍的 `allow-transfer` 會被強制 —— 它就是 AXFR ACL。** 全域 `options` 區塊宣告的 `allow-transfer { ... };` 被當成 zone transfer ACL：只有列在其中的來源 IP 能取得 AXFR，其餘一律 REFUSED，空清單則拒絕所有。這是本指南通篇依賴的既有 zone-transfer 行為（適用前提的 slave IP 清單、Phase 2 的 AXFR 檢查、以及疑難排解 FAQ 都假設它成立）。
+- **全域 `options` 中的 `allow-transfer { ... };` 是 ShadowDNS 會執行的 AXFR ACL。** 只有清單中的來源 IP 能取得 AXFR，其餘一律收到 REFUSED。空清單則拒絕所有傳送。清單只接受 IP 位址與 CIDR；`none`、`any` 與 ACL 名稱會讓啟動失敗。適用前提的 slave IP 清單、Phase 2 的 AXFR 檢查與疑難排解 FAQ 都以此為前提。
 - **view 與 zone 範圍的 `allow-query` / `allow-recursion` / `allow-transfer` 不會被強制。** 這類指令在載入時會被丟棄 —— view 範圍的會記 WARN 並附「does not enforce」訊息，zone 範圍的則靜默跳過。兩者對 ACL 都無作用：ShadowDNS 完全不以 client ACL 限制**查詢**應答，只要 client 經 `match-clients` 命中某 view，該 view 的 zone 就會被服務。若你的 BIND 部署靠 view 範圍的 `allow-query` 對特定 client 隱藏 zone，請改用 `match-clients` 複製該邊界（讓該 client 落在不含那些 zone 的 view），而非期待 `allow-query` 被遵守。
 
-fail-closed doctrine 仍套用於 view 選擇：無法評估的 `match-clients` 元素（未知 token、未定義 `acl`）會被丟棄並視為永不命中，因此設定錯誤的 view 不服務任何 client，而非匹配所有 client。
+fail-closed doctrine 仍套用於 view 選擇：無法評估的 `match-clients` 元素（未知 token、未定義 `acl`）永遠不會命中，因此只含這類元素的 view 不服務任何 client。位於排除條件內的失效規則則是例外，見 [Fail-closed doctrine](configuration/named-conf.md#fail-closed-doctrine)。
 
 ---
 
@@ -47,6 +58,7 @@ fail-closed doctrine 仍套用於 view 選擇：無法評估的 `match-clients` 
 | BIND master 穩定運行 | 現有 BIND master 無持續告警，近期無非預期重啟 | ☐ |
 | Zone 資料完整備份 | 所有 zone file 與 `named.conf` 已備份至可回復位置 | ☐ |
 | Slave IP 清單已知 | 列出所有 BIND slave 的 IP，用於 `allow-transfer` ACL 設定 | ☐ |
+| UDP/53 與 TCP/53 已開放 | 所有 client 都能連到這兩個 port；除了 zone transfer，截斷的回應也需要 TCP | ☐ |
 | MaxMind mmdb 可取得 | `GeoLite2-Country.mmdb` 與 `GeoLite2-ASN.mmdb` 可下載或已就位 | ☐ |
 | mmdb 版本與 BIND 一致 | ShadowDNS 使用與 BIND `geoip-directory` 相同的 mmdb 檔，避免 GeoIP 判斷出現差異 | ☐ |
 | `shadowdns.yaml` 產出機制確認 | 管理系統能自動產出 `shadowdns.yaml`（含 `aliases:` 區段），或已評估手動維護成本 | ☐ |
@@ -162,6 +174,9 @@ fail-closed doctrine 仍套用於 view 選擇：無法評估的 `match-clients` 
 ---
 
 ### Phase 2：Slave 切換
+
+!!! warning "切換前請先檢查 zone transfer"
+    紀錄超過 64 KiB 的 zone 無法傳送，備援 zone 也不會送出 NOTIFY。見 [SOA 繼承與 zone transfer](guides/zone-aliasing.md#soa-繼承與-zone-transfer)。
 
 **目標**：讓管理系統正式產出 `shadowdns.yaml` 的 `aliases:` 區段，逐台將 BIND slave 的 master 指向 ShadowDNS，驗證 AXFR 同步正確。
 
@@ -313,7 +328,7 @@ systemctl start named
 |------|----------|----------|
 | AXFR 失敗率（每 slave） | Slave BIND log（`transfer of ... failed`） | 切換後應為 0 |
 | AXFR 完成時間 | Slave log / 監控 | 與 Phase 1 基準相近；若顯著升高需查 ShadowDNS 效能 |
-| NOTIFY 送出 | ShadowDNS log | Zone 更新後應見 NOTIFY sent 記錄 |
+| NOTIFY 失敗 | ShadowDNS log | Reload 後不應出現 `NOTIFY failed` 警告；成功送出不會記錄 |
 
 ### ShadowDNS Process 指標
 
@@ -431,8 +446,9 @@ ShadowDNS 讀取 `named.conf` 的 `listen-on`（IPv4）與 `listen-on-v6`（IPv6
 
 - Exclusion syntax：`listen-on { !10.0.0.1; any; };`（`!addr` 排除）
 - ACL 參照：`listen-on { trusted-net; };`
-- Port override：`listen-on port 5353 { ... };`（請改用 `--listen :5353`）
 - `interface` keyword
+
+以下兩種寫法是語法錯誤，**會讓啟動失敗**：指定 port，例如 `listen-on port 5353 { ... };`（請改用 `--listen :5353`）；以及 `!` 後有空格，例如 `! 192.0.2.1`。
 
 **IPv6 literal 位址現在於 `listen-on-v6` 受支援**（如 `listen-on-v6 { 2001:db8::1; ::1; };`）。若在 `listen-on` 中放 IPv6 literal，或在 `listen-on-v6` 中放 IPv4 literal，該條目會被 log WARN 並跳過（位址 family 不符）。
 
@@ -625,7 +641,7 @@ mmdb 檔在每次 SIGHUP reload 都會重新開啟（見 [GeoIP 資料庫說明]
 
 **哪些變更走 SIGHUP、哪些需要重啟**
 
-現行版本中，絕大多數設定變更都由 SIGHUP reload 套用，需要 full restart 的只剩三類：
+大多數設定變更都可透過 SIGHUP 套用，表中以粗體標示的項目則需要完整重啟：
 
 | 變更類型 | 套用方式 |
 |----------|----------|
@@ -634,7 +650,9 @@ mmdb 檔在每次 SIGHUP reload 都會重新開啟（見 [GeoIP 資料庫說明]
 | RRL（rate-limit）設定 | SIGHUP reload |
 | Query log 路徑 / 選項（`logging{}`） | SIGHUP reload |
 | `shadowdns.yaml` 的 `aliases:` 區段 | SIGHUP reload |
-| **`shadowdns.yaml` 的 `ephemeral_api:` 區段** | **full restart**（API server 只在啟動時依當下設定建立一次；reload 不會重讀 listen / allow / token，也不會啟動或停止 API） |
+| **`shadowdns.yaml` 的 `ephemeral_api:` 區段** | **full restart**（API server 只在啟動時依當下設定建立一次；reload 會驗證 listen / allow / token，但不會套用，也不會啟動或停止 API） |
+| **`pid-file` 路徑** | **full restart**（檔案只在啟動時寫入；在重啟之前，`shadowdns reload` 會到新路徑尋找，因而找不到伺服器） |
+| **`shadowdns.yaml` 的 `doh:` 區段** | **full restart**（reload 會驗證設定並在日誌中提示，但監聽器與 ACME 設定仍沿用啟動時的值） |
 | **任何 CLI flag**（如 `--log-file`、`--listen`、`--metrics-addr`） | **full restart**（flags 為 process-lifetime sticky，systemd unit 修改後需 `daemon-reload` + restart） |
 | **`listen-on` / `listen-on-v6` 位址變更** | **full restart**（reload 會偵測 drift 並 log 提示，但刻意不重綁 socket，見「SIGHUP reload 不會重綁 listener」一節） |
 
@@ -675,7 +693,7 @@ mmdb 檔在每次 SIGHUP reload 都會重新開啟（見 [GeoIP 資料庫說明]
 
 **標準升級流程（逐台執行）**
 
-1. 下載新版 `.deb` 套件，並**保留現行版本的 `.deb`** 供回滾（先記下目前版本）：
+1. 從 [GitHub Releases](https://github.com/chenwei791129/ShadowDNS/releases) 下載新版 `.deb` 套件，並**保留現行版本的 `.deb`** 供回滾（先記下目前版本）：
 
    ```bash
    shadowdns --version   # 記錄回滾基準

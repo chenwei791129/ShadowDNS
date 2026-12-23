@@ -23,6 +23,9 @@ Before reloading, confirm that no DNS-01 challenge is in progress. A successful
 reload clears all records held by the in-memory Ephemeral TXT store. A failed
 reload keeps those records.
 
+ShadowDNS ignores rather than queues SIGHUP during a reload. If you update files
+during a reload, wait for `reload complete` and send SIGHUP again.
+
 ## What SIGHUP updates
 
 Every SIGHUP invokes the unified configuration loader again. ShadowDNS reads the
@@ -43,6 +46,12 @@ environment expression cannot be resolved, expanded data is invalid, or another
 reload step fails, ShadowDNS continues serving with the previous state and
 increments the reload failure metric. Diagnostics identify safe environment
 variable names and YAML paths without printing environment-derived values.
+
+!!! warning "Changes to files included with `$INCLUDE` go undetected"
+    With `--reload-verify=hash` (the default) or `size`, ShadowDNS checks only
+    the zone file named in `named.conf`. If only an included file changed, the
+    reload succeeds but keeps serving the old records. Change the main zone file
+    too, for example its SOA serial, or use `--reload-verify=none`.
 
 ## What SIGHUP does not update
 
@@ -128,7 +137,11 @@ Pod process to receive an updated Secret-backed value.
 | Kubernetes Secret exposed through `env` / `envFrom` | Does not obtain the updated Secret value | **Pod rollout required** |
 | Ephemeral API configuration | Validated, but running server is unchanged | **Required to apply** |
 | DoH / ACME configuration | Validated, but running server is unchanged | **Required to apply** |
-| DNS or HTTP listen addresses, or CLI flags | Running listeners / flags are unchanged | **Required to apply** |
+| DNS or HTTP listen addresses, `pid-file`, or CLI flags | Running listeners / flags are unchanged | **Required to apply** |
+
+A successful reload logs `reload complete` with the number of `views` and
+`zones`, the `verify_mode`, how many zone files were `reused` or `reparsed`, and
+`geoip_enabled`. `reparsed=0` means no zone file was parsed again.
 
 After either a reload or rollout, verify DNS answers and monitor
 `shadowdns_reload_total{result="failure"}` together with

@@ -52,7 +52,7 @@ type CollapseResult struct {
 // the result is CollapseTail with that unresolved name as Target — the same
 // shape as a chain leaving the zone. Note the budget accounting differs from
 // FollowCNAME's iteration count for chains of exactly MaxCNAMEDepth records
-// (see design D3 of add-cname-chain-collapsing); FollowCNAME itself is
+// (FollowCNAME stops before resolving the final target). FollowCNAME is
 // deliberately untouched.
 //
 // initial is the CNAME RRset found at the query name. Degenerate inputs

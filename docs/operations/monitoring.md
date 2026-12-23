@@ -64,8 +64,29 @@ moving on to Grafana.
 | `shadowdns_config_last_reload_success_timestamp_seconds` | gauge | — | Unix time of the last successful load |
 | `shadowdns_panics_total` | counter | — | Panics recovered by handlers |
 | `shadowdns_doh_acme_dropped_total` | counter | `reason` | Connections aborted by the ACME HTTP-01 listener, classified by `reason` |
+| `shadowdns_doh_cert_renewals_total` | counter | `result` | DoH certificate issuance and renewal attempts |
+| `shadowdns_doh_cert_not_after_timestamp_seconds` | gauge | — | Expiry of the current DoH certificate in Unix time; `0` until the first one is issued |
 | `go_*` | various | — | Go runtime (goroutines, heap, GC) |
 | `process_*` | various | — | Process resource usage (some series are missing on macOS) |
+
+!!! note "`view="refused"` is not a refusal count"
+    Requests that match no view carry `view="refused"`. The request counter
+    `shadowdns_dns_requests_total` also uses this label for all zone transfers,
+    even successful ones. To count refusals, use
+    `shadowdns_dns_responses_total{rcode="REFUSED"}`.
+
+### Rate limiting metrics
+
+`shadowdns_dns_rate_limit_total` counts responses that exceed a
+[rate limit](../configuration/named-conf.md#response-rate-limiting-rrl), plus all
+UDP responses to exempt clients. Other responses are not counted.
+
+- `category` is `responses`, `nodata`, `nxdomains` or `errors`.
+- `action` is `dropped`, `slipped` (answered with a truncated reply),
+  `exempted` (client in `exempt-clients`) or `logonly_would_drop` (over the limit in `log-only` mode).
+
+With `log-only yes`, watch `logonly_would_drop` before enforcing the limits. It
+counts every limited response, including those `slip` would truncate, not drop.
 
 ### ECS classification metrics
 

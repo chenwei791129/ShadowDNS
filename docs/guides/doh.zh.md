@@ -154,7 +154,7 @@ prefix 以外的 host bits 會被自動遮罩（例如 `198.51.100.5/24` 變成 
 
 ## TLS 與憑證
 
-DoH listener 以一張**為 IP 位址**（`acme.ip`）簽發的憑證提供 TLS，該憑證透過 ACME HTTP-01 驗證自動取得，採用 Let's Encrypt 的短期憑證 profile（約 6 天效期）。ShadowDNS 會在到期前充分提早自動續期，並把新憑證**不重啟**地熱替換進運行中的 listener——進行中與後續的連線都會透明地接上新憑證。
+ShadowDNS 透過 ACME HTTP-01 自動取得**為 IP 位址**（`acme.ip`）簽發的 TLS 憑證，採用 Let's Encrypt 的短效憑證設定檔，效期約六天。效期剩下三分之一（約到期前兩天）時開始續期，失敗後每 10 分鐘重試一次。後續的 TLS 握手會使用新憑證，**不必重新啟動**監聽器，也不會中斷既有連線。
 
 由於憑證綁定的是 IP 而非主機名，用戶端直接連到該 IP（如上方 curl 範例）。
 
@@ -230,6 +230,8 @@ DoH 使用兩個 TCP port，曝險需求差異很大：
 
 - **Port 80**（`acme.http01_listen`）**必須能從公開 Internet 連到**，ACME 伺服器才能完成 HTTP-01 驗證。此回應器是 ShadowDNS 唯一全公開的 HTTP 表面，因此被收斂成只回應唯一一種請求：對某個現存 challenge token 的 GET 會回 `200` 並附上 key authorization；**其餘所有請求一律在連線層被中止**——完全不送任何 HTTP response（不回 `404`、也不做 `301` redirect），用戶端只會收到 reset／EOF。見 [ACME HTTP-01 listener 收斂](#acme-http-01-listener-收斂)。它不承載任何 DNS 資料。
 - **Port 443**（`listen`，DoH 服務）**應以防火牆限制為受信任的來源 IP**。它**不需要**讓 ACME 伺服器連到，只需讓用來驗證紀錄的操作者連到。
+
+任一監聽器無法啟動或中途失效，DoH 服務就會停止，直到重新啟動 ShadowDNS。日誌會顯示 `DoH server exited with error`。UDP 與 TCP 的 DNS 服務不受影響。
 
 典型部署會把 port 80 對全世界開放（僅限 challenge），並把 port 443 限制在一小份操作者位址的 allowlist 內。
 

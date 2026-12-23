@@ -480,7 +480,7 @@ func counterValue(t *testing.T, m *metrics.Metrics, name string, want map[string
 // collector onto the custom registry, so the standard go_* families appear on
 // /metrics alongside the shadowdns_* metrics. Only go_goroutines is asserted:
 // it is present on every platform, whereas process_* is Linux-only and is
-// verified out-of-band against the deployed binary (design Acceptance criteria).
+// verified out-of-band against the deployed binary.
 func TestNew_RegistersRuntimeCollectors(t *testing.T) {
 	m := metrics.New()
 

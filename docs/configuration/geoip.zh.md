@@ -6,12 +6,14 @@ ShadowDNS 的 view 比對使用 MaxMind mmdb 格式的 GeoIP 資料庫，與 BIN
 
 GeoIP 資料庫是**條件式**需求：只有在任一 view 的 `match-clients` 使用 `geoip country` / `geoip asnum` 規則，或 `named.conf` 有設定 `geoip-directory` 選項時才需要 mmdb 檔案。省略 `geoip-directory` 與設為空字串（`geoip-directory "";`）等價——皆視為未設定。
 
-當 `geoip-directory` 有設定（非空）時，它指定 mmdb 檔案所在目錄（例如 `/usr/local/share/GeoIP/`），且以下兩個檔案**都必須存在**，缺任一個 ShadowDNS 會拒絕啟動：
+若 `geoip-directory` 不為空，指定的目錄（例如 `/usr/local/share/GeoIP/`）必須包含**兩種** mmdb 資料庫，缺一就無法啟動 ShadowDNS：
 
-| 檔案 | 用途 |
+| 檔案（依優先順序） | 用途 |
 |------|------|
-| `GeoLite2-Country.mmdb` | `geoip country` 規則 |
-| `GeoLite2-ASN.mmdb` | `geoip asnum` 規則 |
+| `GeoIP2-Country.mmdb`、`GeoLite2-Country.mmdb` | `geoip country` 規則 |
+| `GeoIP2-ASN.mmdb`、`GeoLite2-ASN.mmdb` | `geoip asnum` 規則 |
+
+ShadowDNS 優先使用商用版 GeoIP2 檔案，無法開啟時才改用 GeoLite2。因此，若目錄中還留著舊的 `GeoIP2-*`，更新 `GeoLite2-*` 可能不會生效。查看日誌中 `loaded GeoIP country database` 與 `loaded GeoIP ASN database` 的 `path` 欄位，即可確認實際使用的檔案。
 
 下載來源：[MaxMind GeoLite2](https://dev.maxmind.com/geoip/geolite2-free-geolocation-data)。
 
@@ -27,9 +29,9 @@ loading GeoIP: /etc/shadowdns/named.conf:42: view "asia" uses geoip match-client
 
 ## 讀取與更新
 
-- mmdb 檔案直接讀入記憶體。
+- mmdb 檔案以記憶體映射方式讀取。絕不要就地覆寫；請先在同一目錄寫入新檔，再以重新命名取代舊檔。
 - 每次 SIGHUP reload 都會**重新開啟** mmdb 檔案 —— 放入 MaxMind 的每月更新後送 SIGHUP 即可生效，不需重啟 process。
-- 無論 reload 頻率多快（包含連續快速的 SIGHUP）皆安全：查詢在其整個處理期間會持續讀取當初載入的資料庫世代，而被取代的 mmdb 只會在沒有任何進行中的查詢還能存取它時才釋放。
+- 連續快速送出 SIGHUP 是安全的，但 ShadowDNS 會忽略 reload 期間收到的 SIGHUP。每筆查詢從頭到尾都使用同一版資料庫。只有當所有處理中的查詢都不再能存取舊版 mmdb 時，才會釋放它。
 - 成功重載後，`shadowdns_geoip_db_info` gauge 會反映新的 `build_time`，可用來確認更新已生效。
 - reload 套用相同的條件式邏輯，因此可透過 SIGHUP 啟用或停用 GeoIP：設定 `geoip-directory` 會當場載入 mmdb 檔案（失敗時保留舊設定）；取消設定（且不再有 geo 規則）後，伺服器會在沒有任何資料庫的狀態下繼續運行。
 
@@ -44,8 +46,13 @@ loading GeoIP: /etc/shadowdns/named.conf:42: view "asia" uses geoip match-client
 ## 每月更新 SOP
 
 ```bash
-# 1. Place the updated mmdb files into the GeoIP directory
-cp GeoLite2-Country.mmdb GeoLite2-ASN.mmdb /usr/local/share/GeoIP/
+# 1. Copy the updated mmdb files next to the old ones, then rename them into place
+#    (stop here if any command fails)
+dir=/usr/local/share/GeoIP
+cp GeoLite2-Country.mmdb "$dir/country.new" &&
+    cp GeoLite2-ASN.mmdb "$dir/asn.new" &&
+    mv "$dir/country.new" "$dir/GeoLite2-Country.mmdb" &&
+    mv "$dir/asn.new" "$dir/GeoLite2-ASN.mmdb"
 
 # 2. Trigger a hot reload
 shadowdns reload --named-conf /etc/shadowdns/named.conf

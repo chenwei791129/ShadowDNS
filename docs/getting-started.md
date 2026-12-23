@@ -25,7 +25,7 @@ The resulting binary is located at `bin/shadowdns-<GOOS>-<GOARCH>` (e.g., `bin/s
 
 ## 3. Prepare the GeoIP Databases
 
-ShadowDNS reads the mmdb directory from the `geoip-directory` option in `named.conf` (e.g., `/usr/local/share/GeoIP/`). When `geoip-directory` is set, the following two files **must exist** — if either is missing, startup is refused:
+If you set `geoip-directory` in `named.conf`, that directory (e.g. `/usr/local/share/GeoIP/`) **must contain both mmdb databases** or ShadowDNS will not start. You can use commercial `GeoIP2-*` files instead of the GeoLite2 files shown here:
 
 ```text
 /usr/local/share/GeoIP/GeoLite2-Country.mmdb
@@ -59,7 +59,7 @@ Before starting for real, it is recommended to first verify with `--dry-run` tha
     --dry-run
 ```
 
-`--dry-run` loads the configuration and zones, prints a summary, and exits immediately without opening any listener. An exit code of 0 means the configuration is valid.
+`--dry-run` loads the configuration and zones, prints a summary, and exits immediately without opening any listener. An exit code of 0 means the configuration is valid. Zones of a type other than `master`, including `primary`, are skipped, so check that the `zones` count is what you expect.
 
 ## Next Steps
 

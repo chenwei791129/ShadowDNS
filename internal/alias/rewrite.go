@@ -36,7 +36,7 @@ func RewriteQName(qname, backup, root string) string {
 //     original-case prefix, append "." + backup verbatim
 //   - otherwise → return n unchanged (original case preserved)
 //
-// Case contract (RFC 4343 / preserve-dns-name-case-in-responses):
+// Case contract (RFC 4343):
 //   - root MUST be the lookup-fold (lowercased FQDN with trailing dot,
 //     produced via dnsutil.LookupKey by the caller).
 //   - backup MUST be the operator-authored original case (FQDN with trailing
@@ -71,7 +71,7 @@ func RewriteName(n, root, backup string) string {
 // only the leftmost occurrence is rewritten. This matches the
 // templated-CNAME convention where a single root-origin marker is expected.
 //
-// Case contract (RFC 4343 / preserve-dns-name-case-in-responses):
+// Case contract (RFC 4343):
 //   - root MUST be the lookup-fold (lowercased FQDN with trailing dot,
 //     produced via dnsutil.LookupKey by the caller).
 //   - backup MUST be the operator-authored original case (FQDN with trailing

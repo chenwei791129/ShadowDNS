@@ -162,7 +162,7 @@ DELETE is idempotent — a nonexistent FQDN, or a `?value=` with no match, both 
 
 ## Querying TXT records
 
-Ephemeral TXT records are retrieved directly through standard DNS queries — no separate API is needed. When the same FQDN holds multiple ephemeral values, the DNS response synthesizes each one as an **independent TXT RR** (rather than packing multiple strings into a single RR), and each RR carries its own dynamically computed remaining TTL (floor `1`).
+Use standard DNS queries to retrieve ephemeral TXT records; no separate API is needed. For multiple values at the same FQDN, ShadowDNS returns each as a **separate TXT RR**, not as multiple strings in one RR. Each RR has a TTL of `0` to prevent resolver caching. The `ttl` in the PUT request controls only how long ShadowDNS keeps the record.
 
 ```bash
 dig @127.0.0.1 _acme-challenge.example.com TXT +short

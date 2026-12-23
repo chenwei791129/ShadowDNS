@@ -20,6 +20,7 @@ export API_ALLOW='192.0.2.0/24'
 export API_TOKEN='synthetic-secret'
 
 go run ./cmd/shadowdns \
+  --named-conf ./named.conf \
   --config ./shadowdns.yaml \
   --dry-run
 ```
@@ -76,13 +77,27 @@ metadata:
   name: shadowdns-config
   namespace: dns-example
 data:
+  named.conf: |
+    options {
+        directory "/etc/shadowdns";
+    };
+    zone "example.com" {
+        type master;
+        file "db.example.com";
+    };
+  db.example.com: |
+    $TTL 300
+    @    IN SOA ns1.example.com. hostmaster.example.com. 1 3600 900 604800 300
+    @    IN NS  ns1.example.com.
+    ns1  IN A   192.0.2.10
+    www  IN A   192.0.2.20
   shadowdns.yaml: |
     aliases:
       example.com:
         members:
           - backup.example.net
     ephemeral_api:
-      listen: "192.0.2.10:8053"
+      listen: "0.0.0.0:8053"
       allow:
         - "192.0.2.0/24"
       token: "${API_TOKEN}"
@@ -90,7 +105,7 @@ data:
 
 ### 3. 注入 Secret 並掛載 ConfigMap
 
-Container 透過 `secretKeyRef` 取得 `API_TOKEN`，ConfigMap 則掛載成 unified configuration file。
+Container 透過 `secretKeyRef` 取得 `API_TOKEN`，ConfigMap 則掛載成設定目錄。`args` 會取代 image 的所有預設參數，因此必須列出所有需要的 flag。
 
 ```yaml
 apiVersion: apps/v1
@@ -112,8 +127,12 @@ spec:
         - name: shadowdns
           image: registry.example.org/shadowdns:0.1.0
           args:
+            - "--named-conf"
+            - "/etc/shadowdns/named.conf"
             - "--config"
             - "/etc/shadowdns/shadowdns.yaml"
+            - "--listen"
+            - "0.0.0.0:5353"
           env:
             - name: API_TOKEN
               valueFrom:

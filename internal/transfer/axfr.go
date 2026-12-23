@@ -58,7 +58,7 @@ func HandleAXFR(w dnsutil.ResponseWriter, req *dns.Msg, z *zone.Zone, logger *za
 // backing root zone is refused (RCODE=REFUSED). backupZone MAY be nil (alias
 // declared without its own .fwd file).
 //
-// Case contract (RFC 4343 / preserve-dns-name-case-in-responses):
+// Case contract (RFC 4343):
 //   - backupOrigin MUST be the lookup-fold backup FQDN; used to derive the
 //     override-map key against backupZone.Records (which is lookup-fold).
 //   - backupOriginalCase MUST be the operator-authored YAML case for the same

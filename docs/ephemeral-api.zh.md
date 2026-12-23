@@ -162,7 +162,7 @@ DELETE 是冪等的——對不存在的 FQDN、或 `?value=` 無匹配，都回
 
 ## 查詢 TXT record
 
-Ephemeral TXT record 直接透過標準 DNS 查詢取得，不需要另一個 API。當同一 FQDN 有多筆 ephemeral value 時，DNS 回應會把每筆合成**獨立的 TXT RR**（而非把多個字串塞進同一個 RR），每筆 RR 各有自己動態計算的剩餘 TTL（下限 `1`）。
+透過標準 DNS 查詢即可取得 ephemeral TXT 記錄，不需要另一個 API。同一個 FQDN 有多個值時，ShadowDNS 會為每個值回傳一筆**獨立的 TXT RR**，而非將多個字串放進同一筆 RR。每筆 RR 的 TTL 都是 `0`，避免解析器快取。PUT 請求中的 `ttl` 只決定 ShadowDNS 保留記錄的時間。
 
 ```bash
 dig @127.0.0.1 _acme-challenge.example.com TXT +short

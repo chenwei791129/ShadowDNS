@@ -147,8 +147,8 @@ sip IN SRV 0 5 5060 sipserver.example.
 // living in the same baseDir: each plan's deletions reference only its own
 // backup file, and root-less retentions for overridable types do not leak
 // into the normal-mode plan's decisions. This is the PlanPair-level
-// observable contract behind design's "INFO message differs from skip
-// WARN" decision (see cmd-level test for the runPruneBackup INFO emission).
+// distinction between processing a root-less pair (INFO) and skipping
+// a pair (WARN). See TestRunPruneBackup_RootLessLogIsSelfExplanatory.
 func TestPlanPair_RootLessAndNormalCoexist(t *testing.T) {
 	dir := t.TempDir()
 

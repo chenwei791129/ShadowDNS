@@ -44,6 +44,7 @@ ShadowDNS 透過 zone aliasing 消除這項浪費：
 | Prometheus metrics                 | No            | Yes        |
 | Grafana dashboard（內建）          | No            | Yes        |
 | IXFR                               | Yes           | No         |
+| 子網域委派（referral）             | Yes           | No         |
 | DNSSEC                             | Yes           | No         |
 | IPv6 listener                      | Yes           | Yes        |
 | DNS Cookies (RFC 7873)             | Yes           | Yes        |

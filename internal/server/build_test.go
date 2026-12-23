@@ -133,7 +133,7 @@ func TestBuildState_SOALessRootZoneReloadRetainsPriorState(t *testing.T) {
 // the one in the previous state, and the Records map is not mutated.
 //
 // This test is the RED phase for task 4.1 and fails until BuildState accepts
-// prev *ServerState and mode VerifyMode parameters (task 4.4).
+// prev *ServerState and mode VerifyMode parameters.
 func TestBuildState_PointerReuseOnUnchangedZone(t *testing.T) {
 	dir := t.TempDir()
 

@@ -310,7 +310,7 @@ $include "/no/closing/quote
 	}
 }
 
-// TestParseFile_LineNumberPreserved verifies Decision 3: replacing the
+// TestParseFile_LineNumberPreserved verifies that replacing the
 // path-wrapping quotes with spaces (rather than deleting them) keeps the
 // original line numbering intact, so error messages from miekg point at
 // the right line in the operator's source file.

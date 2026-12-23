@@ -32,7 +32,7 @@ import (
 // the label-anywhere rule (per-alias-group opt-in). It does not affect
 // owner-name rewriting.
 //
-// Case contract (RFC 4343 / preserve-dns-name-case-in-responses):
+// Case contract (RFC 4343):
 //   - qname carries the on-wire case from req.Question[0].Name. Each entry
 //     point folds it via dnsutil.LookupKey internally for matching and
 //     zone Lookup, while preserving the original case for the wildcard owner
@@ -205,7 +205,7 @@ func synthesizeWildcardRRs(wRRs []dns.RR, qname string, qtype uint16, backupOrig
 //
 // The returned nodata=true (with zero records) means the chain ended in-zone
 // without an answer; the caller MUST short-circuit to a negative reply
-// instead of consulting later stages (design D4).
+// instead of consulting later stages, because the queried name exists.
 //
 // MUST NOT panic on any input.
 func ResolveExactCollapse(qname string, qtype uint16, backupOrigin, backupOriginalCase string, backupZone *zone.Zone, rootZone *zone.Zone, rewriteRDATALabels bool) ([]dns.RR, bool, []WithheldRecord) {

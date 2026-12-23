@@ -17,9 +17,9 @@
 #   collapse_cname_chain: <bool, optional, default false>
 #
 # rewrite_rdata_labels:
-#   When true, RDATA name fields (CNAME target, NS, MX, SRV target, PTR,
-#   SOA MNAME/RNAME) get an additional label-anywhere rewrite: every
-#   contiguous root-label sequence inside the value is replaced with the
+#   When true, RDATA name fields (such as CNAME target, NS, MX, SRV target
+#   and PTR, but not SOA MNAME/RNAME) get an additional label-anywhere rewrite: the
+#   leftmost root-label sequence inside the value is replaced with the
 #   backup origin, not just the suffix. Use this when upstream zone files
 #   use templated CNAMEs that point through the root origin as a middle
 #   label (e.g. "host.<root>.cdn.example.net."). When false (default),

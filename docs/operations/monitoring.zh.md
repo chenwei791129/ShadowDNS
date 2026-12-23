@@ -59,8 +59,28 @@ scrape_configs:
 | `shadowdns_config_last_reload_success_timestamp_seconds` | gauge | — | 最近一次成功載入的 Unix 時間 |
 | `shadowdns_panics_total` | counter | — | handler 復原的 panic 數 |
 | `shadowdns_doh_acme_dropped_total` | counter | `reason` | ACME HTTP-01 listener 中止的連線，依 `reason` 分類 |
+| `shadowdns_doh_cert_renewals_total` | counter | `result` | DoH 憑證簽發與更新的嘗試次數 |
+| `shadowdns_doh_cert_not_after_timestamp_seconds` | gauge | — | 目前 DoH 憑證到期的 Unix 時間；首次簽發前為 `0` |
 | `go_*` | 多種 | — | Go runtime（goroutine、heap、GC） |
 | `process_*` | 多種 | — | 行程資源使用（macOS 缺少部分 series） |
+
+!!! note "`view="refused"` 不等於拒絕次數"
+    沒有符合任何 view 的請求會標為 `view="refused"`。
+    `shadowdns_dns_requests_total` 也會為所有 zone transfer 加上這個標籤，即使傳送成功也一樣。
+    要計算拒絕次數，請使用
+    `shadowdns_dns_responses_total{rcode="REFUSED"}`。
+
+### 速率限制指標
+
+`shadowdns_dns_rate_limit_total` 計算超過
+[速率限制](../configuration/named-conf.md#response-rate-limitingrrl)的回應，以及
+給豁免用戶端的所有 UDP 回應。其他回應不計入。
+
+- `category` 為 `responses`、`nodata`、`nxdomains` 或 `errors`。
+- `action` 為 `dropped`（丟棄）、`slipped`（回傳截斷的回應）、`exempted`（用戶端列在 `exempt-clients` 中）或 `logonly_would_drop`（`log-only` 模式下超限）。
+
+設定 `log-only yes` 時，可在正式啟用前觀察 `logonly_would_drop`。它計算所有超限的
+回應，包括依 `slip` 會改為截斷、而非丟棄的回應。
 
 ### ECS 分類指標
 

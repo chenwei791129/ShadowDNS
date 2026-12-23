@@ -437,7 +437,7 @@ type runOptions struct {
 // Returns an error if the value is not one of "hash", "size", or "none".
 // queryLogSummary renders the query_log field of the dry-run summary: the
 // enabled state with the resolved path and effective print option values, or
-// the disable reason covering all five disable conditions (task 4.4).
+// which of the five conditions disabled query logging.
 func queryLogSummary(cfg *config.Config) string {
 	switch {
 	case cfg.QueryLog != nil:
@@ -729,7 +729,7 @@ func run(ctx context.Context, opts runOptions) error {
 	// what would be bound (IPv4 from listen-on plus IPv6 from listen-on-v6,
 	// emitted in bracket form) without starting any listener. The non-dry-run
 	// path below reuses this result, so resolution happens exactly once per
-	// startup. Precedence is described in design.md: an explicit host in
+	// startup. An explicit host in
 	// --listen overrides everything; otherwise named.conf's listen-on /
 	// listen-on-v6 drive the host list with the port from --listen; otherwise
 	// all IPv4 interface addresses are used.

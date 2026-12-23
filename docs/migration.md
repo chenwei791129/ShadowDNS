@@ -26,15 +26,26 @@ ShadowDNS classifies every construct it encounters into one of four tiers — **
 
 The full tier-by-tier classification and the per-directive summary live on the [named.conf Compatibility](configuration/named-conf.md#tiered-tolerance-contract) page. Run `--dry-run` against your production config to see exactly which directives ShadowDNS skips and at what level (see Phase 0 below).
 
+!!! warning "Replace `type primary` with `type master`"
+    ShadowDNS skips zones that specify a `type` other than `master`, including the BIND synonym `primary`. It logs an INFO message, but `--dry-run` still exits with code 0.
+
+### Response differences
+
+- **Delegations:** ShadowDNS does not return referrals. It answers names below a delegated child zone like any other name in the parent zone: from records there, such as glue, or a wildcard, and otherwise with NXDOMAIN or NODATA.
+- **CNAME alongside other records:** a name, including the zone apex, can have a CNAME and other record types without a warning. ShadowDNS returns the requested type if present, otherwise the CNAME. With [CNAME chain collapsing](guides/cname-chain-collapsing.md) on, the CNAME itself may be hidden.
+- **Wildcards:** a name that exists with other record types still gets a wildcard answer for a missing type. With `host TXT` and `* A`, a query for `host A` returns the wildcard address, where BIND returns NODATA.
+- **Large UDP answers:** an answer larger than the client's EDNS size, or 512 bytes without EDNS, is truncated with TC=1 and the client must retry over TCP.
+- **Unused options:** settings such as `version` and `minimal-responses` load but have no effect; see [Supported options directives](configuration/named-conf.md#supported-options-directives).
+
 ### Access-control model differences
 
 ShadowDNS's access-control model differs from BIND's in one way operators must internalize before cutover:
 
 - **View selection is by `match-clients`.** ShadowDNS routes a query to a view by evaluating each view's `match-clients` address-match-list in first-match order — exactly as BIND does. This is the only client-classification mechanism ShadowDNS honors for answering queries.
-- **Options-scope `allow-transfer` IS enforced — it is the AXFR ACL.** The `allow-transfer { ... };` declared in the global `options` block is honored as the zone-transfer ACL: only source IPs listed there receive AXFR; everyone else gets REFUSED, and an empty list denies all. This is the existing zone-transfer behavior relied on throughout this guide (the Prerequisites slave-IP list, the Phase 2 AXFR checks, and the troubleshooting FAQ all assume it).
+- **Global `options` enforces `allow-transfer { ... };` as the AXFR ACL.** Only listed source IPs can receive AXFR. All others get REFUSED, and an empty list denies all. Use only IP addresses and CIDR prefixes; `none`, `any` and ACL names stop startup. The slave-IP list in Prerequisites, Phase 2 AXFR checks and troubleshooting FAQ all assume this behavior.
 - **View- and zone-scope `allow-query` / `allow-recursion` / `allow-transfer` are NOT enforced.** Such directives are dropped on load — a view-scope occurrence is logged at WARN with a "does not enforce" message, while a zone-scope occurrence is skipped silently. Either way the ACL has no effect: ShadowDNS does not restrict *query* answering by client ACL at all, so if a client matches a view via `match-clients`, that view's zones are served. If your BIND deployment relies on a view-scope `allow-query` to hide zones from certain clients, replicate that boundary with `match-clients` (so the client lands in a view that does not contain those zones) rather than expecting `allow-query` to be honored.
 
-The fail-closed doctrine still applies to view selection: an unevaluable `match-clients` element (unknown token, undefined `acl`) is dropped and treated as never-matching, so a misconfigured view serves nothing rather than matching every client.
+The fail-closed doctrine still applies to view selection: an unevaluable `match-clients` element (unknown token, undefined `acl`) never matches, so a view made up only of such elements serves nothing. Broken rules inside an exclusion are an exception; see [Fail-closed doctrine](configuration/named-conf.md#fail-closed-doctrine).
 
 ---
 
@@ -47,6 +58,7 @@ Before starting any cutover work, confirm each of the following environment cond
 | BIND master running stably | The existing BIND master has no ongoing alerts and no unexpected restarts recently | ☐ |
 | Full backup of zone data | All zone files and `named.conf` are backed up to a recoverable location | ☐ |
 | Slave IP list known | List all BIND slave IPs, used for the `allow-transfer` ACL configuration | ☐ |
+| UDP/53 and TCP/53 open | All clients can reach both ports; TCP is needed for truncated answers, not only for zone transfers | ☐ |
 | MaxMind mmdb available | `GeoLite2-Country.mmdb` and `GeoLite2-ASN.mmdb` are downloadable or already in place | ☐ |
 | mmdb version matches BIND | ShadowDNS uses the same mmdb files as BIND's `geoip-directory`, avoiding GeoIP classification discrepancies | ☐ |
 | `shadowdns.yaml` generation mechanism confirmed | The management system can automatically generate `shadowdns.yaml` (including the `aliases:` section), or the cost of manual maintenance has been assessed | ☐ |
@@ -162,6 +174,9 @@ Before starting any cutover work, confirm each of the following environment cond
 ---
 
 ### Phase 2: Slave Cutover
+
+!!! warning "Check transfers before cutover"
+    A zone whose records exceed 64 KiB cannot be transferred, and backup zones do not send NOTIFY. See [SOA Inheritance and Zone Transfers](guides/zone-aliasing.md#soa-inheritance-and-zone-transfers).
 
 **Goal**: Have the management system officially generate the `aliases:` section of `shadowdns.yaml`, point the BIND slaves' master to ShadowDNS one host at a time, and verify AXFR synchronization is correct.
 
@@ -313,7 +328,7 @@ The following metrics should be observed continuously before and after the cutov
 |------|----------|----------|
 | AXFR failure rate (per slave) | Slave BIND log (`transfer of ... failed`) | Should be 0 after the cutover |
 | AXFR completion time | Slave log / monitoring | Close to the Phase 1 baseline; a significant increase warrants investigating ShadowDNS performance |
-| NOTIFY sent | ShadowDNS log | NOTIFY sent entries should appear after zone updates |
+| NOTIFY failures | ShadowDNS log | No `NOTIFY failed` warnings after a reload. Successful messages are not logged |
 
 ### ShadowDNS Process Metrics
 
@@ -431,8 +446,9 @@ The following BIND syntax is **not supported** in either `listen-on` or `listen-
 
 - Exclusion syntax: `listen-on { !10.0.0.1; any; };` (`!addr` exclusion)
 - ACL references: `listen-on { trusted-net; };`
-- Port override: `listen-on port 5353 { ... };` (use `--listen :5353` instead)
 - The `interface` keyword
+
+Two forms are syntax errors and **stop startup**: a port override such as `listen-on port 5353 { ... };` (use `--listen :5353` instead), and a space after `!`, as in `! 192.0.2.1`.
 
 **IPv6 literal addresses are now supported in `listen-on-v6`** (e.g., `listen-on-v6 { 2001:db8::1; ::1; };`). If an IPv6 literal is placed in `listen-on`, or an IPv4 literal in `listen-on-v6`, that entry is logged as WARN and skipped (address family mismatch).
 
@@ -627,7 +643,7 @@ Before performing a restart **or** sending SIGHUP:
 
 **Which changes go through SIGHUP and which require a restart**
 
-In the current version, the vast majority of configuration changes are applied via SIGHUP reload; only three categories still require a full restart:
+SIGHUP applies most configuration changes. The items in bold require a full restart:
 
 | Change type | How it's applied |
 |----------|----------|
@@ -636,7 +652,9 @@ In the current version, the vast majority of configuration changes are applied v
 | RRL (rate-limit) settings | SIGHUP reload |
 | Query log path / options (`logging{}`) | SIGHUP reload |
 | `aliases:` section of `shadowdns.yaml` | SIGHUP reload |
-| **`ephemeral_api:` section of `shadowdns.yaml`** | **full restart** (the API server is created exactly once at startup based on the configuration at that moment; reload does not re-read listen / allow / token, nor does it start or stop the API) |
+| **`ephemeral_api:` section of `shadowdns.yaml`** | **full restart** (the API server is created exactly once at startup based on the configuration at that moment; reload validates listen / allow / token but does not apply them, nor does it start or stop the API) |
+| **`pid-file` path** | **full restart** (the file is written only at startup; until then, `shadowdns reload` looks in the new path and cannot find the server) |
+| **`doh:` section of `shadowdns.yaml`** | **full restart** (reload validates it and logs a hint, but the listeners and ACME settings stay as they were at startup) |
 | **Any CLI flag** (e.g., `--log-file`, `--listen`, `--metrics-addr`) | **full restart** (flags are process-lifetime sticky; after modifying the systemd unit, you need `daemon-reload` + restart) |
 | **`listen-on` / `listen-on-v6` address changes** | **full restart** (reload detects the drift and logs a hint, but deliberately does not rebind sockets; see "SIGHUP Reload Does Not Rebind Listeners") |
 
@@ -678,7 +696,7 @@ Prerequisite: **at least 2 production instances deployed**. A single-instance de
 
 **Standard upgrade flow (one host at a time)**
 
-1. Download the new `.deb` package, and **keep the current version's `.deb`** for rollback (record the current version first):
+1. Download the new `.deb` package from [GitHub Releases](https://github.com/chenwei791129/ShadowDNS/releases), and **keep the current version's `.deb`** for rollback (record the current version first):
 
    ```bash
    shadowdns --version   # record the rollback baseline

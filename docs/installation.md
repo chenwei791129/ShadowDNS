@@ -20,6 +20,8 @@ make build-linux    # produces bin/shadowdns-linux-amd64
 
 ## .deb Package Installation
 
+Each [GitHub release](https://github.com/chenwei791129/ShadowDNS/releases) includes a `.deb` package and a `shadowdns-linux-amd64` binary.
+
 ### Building the Package
 
 ```bash
@@ -39,7 +41,10 @@ sudo dpkg -i shadowdns_<version>_amd64.deb
 | `/usr/bin/shadowdns` | Main binary |
 | `/lib/systemd/system/shadowdns.service` | systemd service unit |
 | `/etc/logrotate.d/shadowdns` | logrotate configuration (daily rotation of `/var/log/shadowdns/*.log`; postrotate sends SIGUSR1 so the daemon reopens its log files) |
-| `/etc/shadowdns/named.conf.example` | `named.conf` example |
+| `/etc/shadowdns/named.conf.example` | `named.conf` example; includes the next two files |
+| `/etc/shadowdns/named.conf.options.example` | Global `options` example |
+| `/etc/shadowdns/named.conf.local.example` | Views and zones example |
+| `/etc/shadowdns/named.conf.viewless.example` | Single-file example without views or GeoIP |
 | `/etc/shadowdns/shadowdns.yaml.example` | `shadowdns.yaml` example |
 | `/usr/share/bash-completion/completions/shadowdns` | bash completion |
 | `/usr/share/zsh/vendor-completions/_shadowdns` | zsh completion |
@@ -65,16 +70,19 @@ The service unit shipped with the package starts with the following parameters:
 Therefore, before enabling the service, place the configuration files in `/etc/shadowdns/` (you can copy and modify the `.example` files in the same directory):
 
 ```bash
-sudo cp /etc/shadowdns/named.conf.example     /etc/shadowdns/named.conf
-sudo cp /etc/shadowdns/shadowdns.yaml.example /etc/shadowdns/shadowdns.yaml
-# After editing both files to match your environment:
+for f in named.conf named.conf.options named.conf.local shadowdns.yaml; do
+    sudo cp "/etc/shadowdns/$f.example" "/etc/shadowdns/$f"
+done
+# After editing the files to match your environment:
 sudo systemctl enable --now shadowdns
 ```
+
+For a setup without views or GeoIP, copy `named.conf.viewless.example` to `named.conf` instead of the three `named.conf*` files.
 
 Security hardening highlights of the service unit:
 
 - Runs as the unprivileged user `shadowdns`, binding port 53 via `AmbientCapabilities=CAP_NET_BIND_SERVICE`
-- `ProtectSystem=strict` sandbox; only `/var/log/shadowdns` is writable
+- `ProtectSystem=strict` sandbox; only `/var/log/shadowdns`, `/var/lib/shadowdns` and `/run/shadowdns` are writable
 - `RuntimeDirectory=shadowdns` creates `/run/shadowdns` on every start, used by the default `pid-file "/var/run/shadowdns/pid"`
 - `ExecReload` maps to SIGHUP, so `systemctl reload shadowdns` hot-reloads the configuration
 
@@ -85,7 +93,13 @@ shadowdns --version
 sudo systemctl status shadowdns
 ```
 
-Application-level logs are located at `/var/log/shadowdns/shadowdns.log`.
+ShadowDNS writes application logs to `/var/log/shadowdns/shadowdns.log`. To send them to the journal instead, run `sudo systemctl edit shadowdns`, add this override without `--log-file`, then restart the service:
+
+```ini
+[Service]
+ExecStart=
+ExecStart=/usr/bin/shadowdns --named-conf /etc/shadowdns/named.conf --config /etc/shadowdns/shadowdns.yaml
+```
 
 ## Container Image
 

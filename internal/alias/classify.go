@@ -9,7 +9,7 @@ import (
 )
 
 // rrClass is the three-outcome classification of a record with respect to
-// backup-answer emission (fail-closed withholding, design Decision 2).
+// backup-answer emission (fail-closed withholding, ADR 0004).
 type rrClass int
 
 const (

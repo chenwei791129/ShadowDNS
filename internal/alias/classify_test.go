@@ -13,7 +13,7 @@ import (
 // coveredTypeSamples returns one record of each covered rrtype whose
 // name-bearing RDATA fields all point in-bailiwick (under root.com.). The
 // owner is deliberately out-of-bailiwick so root.com. appears only in RDATA.
-// Used by the Decision 2 invariant tests; a covered rrtype with no sample
+// Used by the classification invariant tests; a covered rrtype with no sample
 // here fails the round-trip test loudly instead of being skipped.
 func coveredTypeSamples() map[uint16]dns.RR {
 	const owner = "owner.test."
@@ -70,7 +70,7 @@ func TestClassifyRR(t *testing.T) {
 	}
 }
 
-// Decision 2 invariant (a): covered ⊆ name-bearing. Every covered rrtype must
+// Invariant (a): covered ⊆ name-bearing. Every covered rrtype must
 // be classified as having a name-bearing RDATA field — explicitly including
 // HTTPS, whose domain-name tag lives on the embedded SVCB struct and would be
 // missed by a non-recursive reflection walk.
@@ -90,7 +90,7 @@ func TestCoveredTypesAreNameBearing(t *testing.T) {
 	}
 }
 
-// Decision 2 invariant (b): covered == switch round-trip. Every rrtype in
+// Invariant (b): covered == switch round-trip. Every rrtype in
 // coveredRRTypes must actually be rewritten by rewriteRDATANames; a type in
 // the set that the switch does not handle would silently withhold a
 // rewritable record (data loss), and a type in the switch but not the set is

@@ -42,6 +42,7 @@ The memory saved depends on how many backup domains and views you serve and how 
 | Prometheus metrics                 | No            | Yes        |
 | Grafana dashboard (built-in)       | No            | Yes        |
 | IXFR                               | Yes           | No         |
+| Delegation referrals               | Yes           | No         |
 | DNSSEC                             | Yes           | No         |
 | IPv6 listener                      | Yes           | Yes        |
 | DNS Cookies (RFC 7873)             | Yes           | Yes        |

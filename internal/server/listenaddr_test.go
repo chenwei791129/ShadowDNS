@@ -94,7 +94,7 @@ func TestResolveListenAddresses_ListenOnInheritsPortFromListenFlag(t *testing.T)
 	// -listen ":5353" is still "default host with non-default port". We treat
 	// only pure ":53" as default; anything else (including different port) is
 	// an override hint. But the port component from -listen is still applied
-	// to listen-on IPs — see design doc "Port 解析與預設 port".
+	// to listen-on IPs.
 	//
 	// This test covers the case where -listen carries a non-default port but
 	// no host, which means "use listen-on IPs at this port".
@@ -363,7 +363,7 @@ func TestExpandAnyIPv4_FiltersIPv6(t *testing.T) {
 }
 
 func TestExpandAnyIPv4_FiltersLinkLocal(t *testing.T) {
-	// 169.254.0.0/16 is link-local IPv4 — filtered per design.
+	// 169.254.0.0/16 is link-local IPv4 — filtered by design.
 	withIfaceAddrs(t, []net.Addr{
 		mkIPNet(t, "10.0.0.1/24"),
 		mkIPNet(t, "169.254.1.1/16"),

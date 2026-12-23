@@ -6,12 +6,14 @@ ShadowDNS's view matching uses GeoIP databases in MaxMind mmdb format, the same 
 
 GeoIP databases are **conditional**: the mmdb files are only needed when any view's `match-clients` uses `geoip country` / `geoip asnum` rules, or when the `geoip-directory` option is set in `named.conf`. An absent `geoip-directory` and an empty one (`geoip-directory "";`) are equivalent — both count as unset.
 
-When `geoip-directory` is set (non-empty), it specifies the directory containing the mmdb files (e.g. `/usr/local/share/GeoIP/`), and **both** of the following files must exist; if either is missing, ShadowDNS refuses to start:
+If `geoip-directory` is non-empty, the specified directory (e.g. `/usr/local/share/GeoIP/`) must contain **both** mmdb databases or ShadowDNS refuses to start:
 
-| File | Purpose |
+| Files, in order of preference | Purpose |
 |------|------|
-| `GeoLite2-Country.mmdb` | `geoip country` rules |
-| `GeoLite2-ASN.mmdb` | `geoip asnum` rules |
+| `GeoIP2-Country.mmdb`, `GeoLite2-Country.mmdb` | `geoip country` rules |
+| `GeoIP2-ASN.mmdb`, `GeoLite2-ASN.mmdb` | `geoip asnum` rules |
+
+ShadowDNS uses the commercial GeoIP2 file if it opens successfully, otherwise GeoLite2. An old `GeoIP2-*` file can therefore hide `GeoLite2-*` updates. Check `path` in the `loaded GeoIP country database` and `loaded GeoIP ASN database` log entries to see which files are in use.
 
 Download source: [MaxMind GeoLite2](https://dev.maxmind.com/geoip/geolite2-free-geolocation-data).
 
@@ -27,9 +29,9 @@ When `geoip-directory` is unset and no view uses geo rules, the server starts an
 
 ## Loading and updates
 
-- The mmdb files are read directly into memory.
+- The mmdb files are memory-mapped. Never overwrite one in place: write the new file next to it, then rename it over the old one.
 - Every SIGHUP reload **reopens** the mmdb files — after dropping in MaxMind's monthly update, sending SIGHUP is all it takes; no process restart needed.
-- Reloads are safe at any cadence, including rapid successive SIGHUPs: a query keeps reading the database generation it loaded for its whole duration, and a superseded mmdb is released only once no in-flight query can still reach it.
+- Rapid successive SIGHUPs are safe, but ShadowDNS ignores any that arrive during a reload. Each query uses the same database version throughout. An old mmdb is released only when no in-flight query can access it.
 - After a successful reload, the `shadowdns_geoip_db_info` gauge reflects the new `build_time`, which can be used to confirm the update took effect.
 - The same conditional logic applies on reload, so GeoIP can be enabled or disabled by a SIGHUP: setting `geoip-directory` loads the mmdb files on the spot (failure keeps the old configuration), while unsetting it — with no geo rules left — keeps the server running without any databases.
 
@@ -44,8 +46,13 @@ When no GeoIP databases are loaded:
 ## Monthly update SOP
 
 ```bash
-# 1. Place the updated mmdb files into the GeoIP directory
-cp GeoLite2-Country.mmdb GeoLite2-ASN.mmdb /usr/local/share/GeoIP/
+# 1. Copy the updated mmdb files next to the old ones, then rename them into place
+#    (stop here if any command fails)
+dir=/usr/local/share/GeoIP
+cp GeoLite2-Country.mmdb "$dir/country.new" &&
+    cp GeoLite2-ASN.mmdb "$dir/asn.new" &&
+    mv "$dir/country.new" "$dir/GeoLite2-Country.mmdb" &&
+    mv "$dir/asn.new" "$dir/GeoLite2-ASN.mmdb"
 
 # 2. Trigger a hot reload
 shadowdns reload --named-conf /etc/shadowdns/named.conf

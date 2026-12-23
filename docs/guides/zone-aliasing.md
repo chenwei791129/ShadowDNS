@@ -24,10 +24,9 @@ Client query
 [ Zone Lookup ]
      |   Looks up the matching owner entry in the selected view's
      |   in-memory zone tree (map[ownerName][]RR), O(1) per owner name.
-     |   On no exact hit, attempts wildcard matching per RFC 4592:
-     |   strips labels left to right, level by level, until a
-     |   `*.<parent>` entry is found, or an existing name blocks
-     |   it (ENT rule).
+     |   On no exact hit, attempts wildcard matching: strips labels
+     |   left to right, level by level, until a `*.<parent>` entry
+     |   is found, or a name with records of its own blocks it.
      |
      v
 [ In-Bailiwick Rewrite ]
@@ -47,7 +46,7 @@ Response sent to client
 
 ### View Matcher
 
-Each view's `match-clients` block is compiled at startup into an ordered slice of rules. Rules are evaluated left to right; the first rule matching the client's source IP determines the view, and if no view matches, the response is REFUSED. GeoIP lookups use MaxMind mmdb files read directly into memory; the mmdb files are reopened on every SIGHUP reload, so MaxMind's monthly updates take effect without restarting the process.
+Each view's `match-clients` block is compiled at startup into an ordered slice of rules. Rules are evaluated left to right; the first rule matching the client's source IP determines the view, and if no view matches, the response is REFUSED. GeoIP lookups use memory-mapped MaxMind mmdb files. Each SIGHUP reload reopens them, so monthly updates take effect without a restart.
 
 ### Alias Resolver
 
@@ -57,9 +56,11 @@ At query time, the resolver performs a **longest-suffix match** against the alia
 
 Zone data is stored as `map[viewName]map[zoneName]*Zone`, with each `Zone` holding a `map[ownerName][]dns.RR`. All structures are read-only after startup, so the read path requires no locking.
 
-When an exact match yields no result, it falls back to wildcard matching per RFC 4592: DNS labels are stripped from the query name one at a time, probing the map for a `*.<parent>` entry, until the zone origin is reached or an existing name that blocks further traversal is hit (the empty non-terminal rule). CNAME wildcard synthesis and correct response owner name rewriting are supported.
+If an exact match returns no records, ShadowDNS removes one DNS label at a time and checks the map for `*.<parent>`. The search stops at the zone origin or a parent name with records of its own. The queried name itself does not block a wildcard, even when it has records of other types. Unlike RFC 4592, a name that exists only because it has descendants does not block a wildcard. ShadowDNS supports CNAME wildcard synthesis and rewrites the owner name in the response.
 
-Backup override records (TXT, MX, SRV provided by the backup zone's own zone file) are stored separately and merged into the result after the root lookup.
+Unless [CNAME chain collapsing](cname-chain-collapsing.md) is on, a CNAME is followed only within the same zone, for at most 8 CNAME records. When the target is in another zone, the answer contains only the CNAME, even if ShadowDNS also serves that zone.
+
+ShadowDNS stores backup overrides (TXT, MX and SRV from the backup zone file) separately. An override replaces the root's entire record set for that name and type rather than merging with it. In query answers, overrides apply only to exact names: wildcard answers never use an override, and a CNAME is followed to the root's records.
 
 ### In-Bailiwick Rewrite
 
@@ -85,16 +86,23 @@ A record type that carries a domain name in its RDATA but is **not** in the cove
 
 - A backup zone's SOA is inherited from the root zone (the serial follows the root), so slaves can detect changes correctly.
 - AXFR (full zone transfer over TCP) is supported for both root zones and alias zones; existing BIND slaves require no changes.
-- NOTIFY is sent to each zone's NS records after startup and reload (can be disabled with `--no-notify` or `options { notify no; };`). NOTIFY target IPs are taken **only from in-zone glue records**; see [Migrating from BIND](../migration.md) for details.
+- An IXFR request over TCP receives a full AXFR. AXFR and IXFR over UDP are refused. The secondary must be listed in `allow-transfer` and match a view, and it receives that view's copy of the zone.
+- After startup and every successful reload, ShadowDNS sends NOTIFY to the name servers in each **root** zone's apex NS records, except the primary named in its SOA, even if the zone is unchanged. Disable it with `--no-notify` or `options { notify no; };`. Backup zones do not send NOTIFY; their secondaries check the serial at the next SOA refresh. After changing only backup overrides, raise the root zone's serial, or secondaries will not see the change.
+- NOTIFY target addresses come **only from A and AAAA records in the same zone**. A name server without one is skipped with a DEBUG log. Failed messages are retried after 1, 2 and 4 seconds, up to 10 seconds in total.
+
+!!! warning "Known AXFR limitations"
+    - All records other than the SOA are sent in one DNS message, so the transfer fails when they exceed 64 KiB (roughly 2,000 short A records). The log shows `AXFR stream error`.
+    - If the root has no record with the same name and type as a backup override, the override appears in query answers but not in the transfer.
 
 ## Configuration Example
 
 ```yaml
 # shadowdns.yaml
 aliases:
-  example.com:          # root: fully loaded into memory
-    - backup.example.com    # backup: a pointer to example.com
-    - mirror.example.com
+  example.com:                # root: fully loaded into memory
+    members:
+      - backup.example.com    # backup: a pointer to example.com
+      - mirror.example.com
 ```
 
 An A query for `www.backup.example.com` returns exactly the same response as if "a complete `backup.example.com` zone had been loaded" — but only a single copy of the `example.com` authoritative data exists in memory.

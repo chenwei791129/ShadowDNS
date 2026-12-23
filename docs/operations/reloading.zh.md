@@ -21,6 +21,9 @@ docker kill --signal HUP shadowdns
 Reload 前，請先確認目前沒有進行中的 DNS-01 challenge。成功的 reload 會清空記憶體內
 Ephemeral TXT store 的所有 record；失敗的 reload 則會保留這些 record。
 
+ShadowDNS 會忽略 reload 期間收到的 SIGHUP，不會排入佇列。若在此期間更新檔案，
+請等到日誌出現 `reload complete` 後再送一次 SIGHUP。
+
 ## SIGHUP 會更新什麼
 
 每次 SIGHUP 都會再次呼叫 unified configuration loader。ShadowDNS 會讀取設定檔、展開
@@ -39,6 +42,12 @@ Ephemeral TXT store 的所有 record；失敗的 reload 則會保留這些 recor
 無法解析、展開後的資料無效，或其他 reload 步驟失敗，ShadowDNS 會繼續以先前的 state
 提供服務，並遞增 reload failure metric。Diagnostic 只會指出安全的 environment
 variable 名稱與 YAML path，不會印出 environment-derived value。
+
+!!! warning "偵測不到 `$INCLUDE` 檔案內的變更"
+    使用 `--reload-verify=hash`（預設）或 `size` 時，ShadowDNS 只檢查
+    `named.conf` 所列的 zone 檔。若只修改引入的檔案，reload 會成功，但仍會提供舊記錄。
+    請一併修改主要 zone 檔（例如 SOA serial），或使用
+    `--reload-verify=none`。
 
 ## SIGHUP 不會更新什麼
 
@@ -117,7 +126,11 @@ process 才能取得更新後的 Secret-backed value。
 | 透過 `env`／`envFrom` 暴露的 Kubernetes Secret | 無法取得更新後的 Secret value | **必須執行 Pod rollout** |
 | Ephemeral API 設定 | 會驗證，但運行中的 server 不變 | **必須 restart 才能套用** |
 | DoH／ACME 設定 | 會驗證，但運行中的 server 不變 | **必須 restart 才能套用** |
-| DNS 或 HTTP listen address，或 CLI flag | 運行中的 listener／flag 不變 | **必須 restart 才能套用** |
+| DNS 或 HTTP listen address、`pid-file`，或 CLI flag | 運行中的 listener／flag 不變 | **必須 restart 才能套用** |
+
+成功的 reload 會記錄 `reload complete`，內含 `views` 與 `zones` 數量、
+`verify_mode`、沿用（`reused`）與重新解析（`reparsed`）的 zone 檔數量，以及
+`geoip_enabled`。`reparsed=0` 代表沒有重新解析任何 zone 檔。
 
 無論執行 reload 或 rollout，完成後都應驗證 DNS answer，並監控
 `shadowdns_reload_total{result="failure"}` 與

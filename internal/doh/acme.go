@@ -48,7 +48,7 @@ const (
 
 // acmeProfile is the Let's Encrypt certificate profile required for IP-address
 // certificates: a short-lived (~6 day) profile. Fixed because this change
-// targets the IP-certificate scenario exclusively (see design Non-Goals).
+// supports only IP certificates.
 const acmeProfile = "shortlived"
 
 // renewRetryInterval is how long the renewal loop waits before retrying after
@@ -59,7 +59,7 @@ const renewRetryInterval = 10 * time.Minute
 
 // renewLeadFraction is the fraction of total certificate lifetime before
 // expiry at which renewal begins (1/3 → renew ~2 days before a 6 day cert
-// expires), per design.
+// expires).
 const renewLeadFraction = 3
 
 // minRenewInterval is the minimum delay between successful obtain/renew
@@ -69,7 +69,7 @@ const renewLeadFraction = 3
 const minRenewInterval = time.Minute
 
 // certMetrics records certificate renewal outcomes and expiry. Implemented by
-// *metrics.Metrics (task 6.2); a nil value disables recording.
+// *metrics.Metrics; a nil value disables recording.
 type certMetrics interface {
 	RecordDoHCertRenewal(result string) // "success" | "failure"
 	SetDoHCertNotAfter(t time.Time)

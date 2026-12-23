@@ -11,7 +11,7 @@ ECS **預設關閉**，與 BIND 一致（BIND 已在 9.13.0 移除實驗性 ECS 
 ECS 處理由單一 CLI 旗標控制：
 
 ```bash
-shadowdns --config /etc/shadowdns/shadowdns.yaml --ecs-enable
+shadowdns --named-conf /etc/shadowdns/named.conf --config /etc/shadowdns/shadowdns.yaml --ecs-enable
 ```
 
 - `--ecs-enable` 預設為 `false`，只在啟動時讀取——SIGHUP 不會改變其值。

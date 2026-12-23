@@ -417,7 +417,7 @@ func TestCollapseCNAME_NoPanicOnDegenerateInputs(t *testing.T) {
 // For chains of length <= 7 that terminate in-zone, the collapse terminal
 // must equal the records FollowCNAME appends after the chain — the two
 // chases agree on the endpoint. Chains >= 8 are excluded: FollowCNAME's
-// iteration budget stops before resolving the terminal there (see design D3).
+// iteration budget stops before resolving the terminal there.
 func TestCollapseCNAME_ParityWithFollowCNAME(t *testing.T) {
 	for length := 1; length <= MaxCNAMEDepth-1; length++ {
 		t.Run(fmt.Sprintf("chain-length-%d", length), func(t *testing.T) {

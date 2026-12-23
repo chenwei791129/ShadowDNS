@@ -4,10 +4,23 @@ ShadowDNS serves authoritative DNS answers that can vary by view. Its performanc
 
 ## Language
 
-### Zone aliasing
+### View selection
 
 **View**:
 A set of zones and answers selected for a query by client matching rules. The same zone name can have different records in different views.
+
+**Default view**:
+The implicit view that holds every zone when the configuration declares no views.
+_Avoid_: Default view for a declared catch-all view
+
+**Geo rule**:
+A client matching rule based on country or network operator (ASN). It steers clients to suitable answers and does not protect a view.
+
+**Access rule**:
+A client matching rule based on the client's real source address. It can restrict who reaches a view.
+_Avoid_: Geo rule when describing access control
+
+### Zone aliasing
 
 **Root zone**:
 A zone that supplies its own records and may supply records to backup zones. In ShadowDNS, a root zone need not be the DNS root (`.`).
@@ -19,6 +32,23 @@ _Avoid_: Secondary zone, replica
 
 **Alias group**:
 One root zone and its associated backup zones.
+
+**Backup override**:
+A record supplied by a backup zone in place of the corresponding data from its root zone.
+
+**Withheld record**:
+A root zone record omitted from backup answers because it cannot be safely renamed and would expose the root zone.
+_Avoid_: Missing record
+
+### Answers
+
+**Ephemeral record**:
+A short-lived TXT record written through the API rather than supplied by a zone file.
+_Avoid_: Dynamic update
+
+**CNAME chain collapsing**:
+Omitting intermediate names in an in-zone CNAME chain so clients see only the queried name and the final result.
+_Avoid_: CNAME flattening
 
 ### Performance comparisons
 

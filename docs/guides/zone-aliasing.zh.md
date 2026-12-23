@@ -22,9 +22,9 @@ Client query
 [ Zone Lookup ]
      |   在選定 view 的記憶體 zone tree（map[ownerName][]RR）中
      |   尋找符合的 owner entry，每個 owner name O(1) 查詢。
-     |   無精確命中時，依 RFC 4592 嘗試 wildcard 比對：由左而右
-     |   逐層剝除 label，直到找到 `*.<parent>` entry，或被既有
-     |   名稱阻擋（ENT 規則）。
+     |   無精確命中時，嘗試 wildcard 比對：由左而右逐層剝除
+     |   label，直到找到 `*.<parent>` entry，或被本身有紀錄的
+     |   名稱阻擋。
      |
      v
 [ In-Bailiwick Rewrite ]
@@ -43,7 +43,7 @@ Response sent to client
 
 ### View Matcher
 
-每個 view 的 `match-clients` 區塊在啟動時編譯為有序的規則 slice。規則由左至右評估，第一條命中 client 來源 IP 的規則決定 view；沒有任何 view 命中時回應 REFUSED。GeoIP 查詢使用直接讀入記憶體的 MaxMind mmdb；mmdb 檔案在每次 SIGHUP reload 時重新開啟，MaxMind 的每月更新不需重啟 process 即可生效。
+每個 view 的 `match-clients` 區塊在啟動時編譯為有序的規則 slice。規則由左至右評估，第一條命中 client 來源 IP 的規則決定 view；沒有任何 view 命中時回應 REFUSED。GeoIP 查詢透過記憶體映射讀取 MaxMind mmdb 檔案。每次 SIGHUP reload 都會重新開啟這些檔案，因此每月更新無須重啟即可生效。
 
 ### Alias Resolver
 
@@ -53,9 +53,11 @@ Response sent to client
 
 Zone 資料以 `map[viewName]map[zoneName]*Zone` 儲存，每個 `Zone` 持有 `map[ownerName][]dns.RR`。所有結構在啟動後唯讀，讀取路徑不需要任何鎖。
 
-精確比對無結果時，依 RFC 4592 退回 wildcard 比對：從查詢名稱逐一剝除 DNS label，探測 map 中是否存在 `*.<parent>` entry，直到抵達 zone origin，或被阻擋進一步遍歷的既有名稱擋下（empty non-terminal 規則）。支援 CNAME wildcard 合成與正確的回應 owner name 改寫。
+精確比對找不到紀錄時，ShadowDNS 會從查詢名稱逐一移除 DNS label，並在 map 中查找 `*.<parent>`。到達 zone origin 或遇到本身有紀錄的上層名稱時，就會停止搜尋。查詢名稱本身即使有其他類型的紀錄，也不會阻擋 wildcard。與 RFC 4592 不同的是，僅因下層名稱而存在的名稱不會阻擋 wildcard。ShadowDNS 支援 CNAME wildcard 合成，並會改寫回應中的 owner name。
 
-備援覆寫紀錄（備援 zone 自有 zone file 提供的 TXT、MX、SRV）獨立儲存，在 root lookup 之後合併進結果。
+除非啟用 [CNAME 鏈收合](cname-chain-collapsing.md)，否則 ShadowDNS 只在同一個 zone 內追蹤 CNAME，最多 8 筆。若目標位於其他 zone，即使該 zone 也由 ShadowDNS 服務，回應仍只包含 CNAME。
+
+ShadowDNS 會另外儲存備援 zone 檔提供的覆寫紀錄（TXT、MX、SRV）。覆寫紀錄會取代 root 中名稱與類型相同的整組紀錄，不會與其合併。回應查詢時，覆寫紀錄只適用於完全相符的名稱：wildcard 合成的回應不採用覆寫紀錄，追蹤 CNAME 時也只使用 root 的紀錄。
 
 ### In-Bailiwick Rewrite
 
@@ -81,16 +83,23 @@ RDATA 帶有網域名稱、但**不在**涵蓋清單內的 record type（例如 
 
 - 備援 zone 的 SOA 繼承自 root zone（serial 跟隨 root），因此 slave 能正確偵測變更。
 - AXFR（TCP 全量 zone transfer）對 root zone 與 alias zone 都支援；既有 BIND slave 不需任何修改。
-- NOTIFY 在啟動與 reload 後送往各 zone 的 NS record（可用 `--no-notify` 或 `options { notify no; };` 停用）。NOTIFY 目標 IP **只取自 in-zone glue record**，細節見[從 BIND 遷移](../migration.md)。
+- 透過 TCP 的 IXFR 請求會得到完整的 AXFR；透過 UDP 的 AXFR 與 IXFR 會被拒絕。Secondary 必須列在 `allow-transfer` 中並對應到某個 view，取得的是該 view 的 zone 版本。
+- 啟動與每次成功 reload 後，ShadowDNS 都會向各 **root** zone 的 apex NS 紀錄所列的名稱伺服器送出 NOTIFY，但不包括 SOA 所指定的主要伺服器，且無論 zone 是否變更都會送出。可用 `--no-notify` 或 `options { notify no; };` 停用。備援 zone 不會送出 NOTIFY，其 secondary 要到下次 SOA refresh 才會檢查 serial。若只改了備援覆寫紀錄，請提高 root zone 的 serial，否則 secondary 不會發現變更。
+- NOTIFY 的目標位址**只取自同一 zone 內的 A 與 AAAA 紀錄**。沒有這類紀錄的 name server 會被跳過，並記錄 DEBUG。失敗時於 1、2、4 秒後重試，總時間最多 10 秒。
+
+!!! warning "已知的 AXFR 限制"
+    - SOA 以外的所有紀錄都放在同一個 DNS message 中，超過 64 KiB 時（約 2,000 筆短名稱的 A 紀錄）傳送會失敗，日誌會出現 `AXFR stream error`。
+    - 若 root 中沒有與備援覆寫紀錄同名、同類型的紀錄，查詢仍會取得該筆覆寫紀錄，但傳送內容不會包含它。
 
 ## 設定範例
 
 ```yaml
 # shadowdns.yaml
 aliases:
-  example.com:          # root: fully loaded into memory
-    - backup.example.com    # backup: a pointer to example.com
-    - mirror.example.com
+  example.com:                # root: fully loaded into memory
+    members:
+      - backup.example.com    # backup: a pointer to example.com
+      - mirror.example.com
 ```
 
 對 `www.backup.example.com` 的 A 查詢，回應與「載入了一份完整的 `backup.example.com` zone」完全相同 —— 但記憶體中只有 `example.com` 一份權威資料。

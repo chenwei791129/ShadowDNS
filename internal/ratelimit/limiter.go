@@ -40,7 +40,7 @@ type accountKey struct {
 type creditAccount struct {
 	credit     float64   // current balance; negative means over-limit
 	lastRefill time.Time // last time credit was regenerated; zero ⇒ fresh
-	slip       uint32    // over-limit counter for the slip cadence (task 3.1)
+	slip       uint32    // over-limit counter for the slip cadence
 }
 
 // charge regenerates credit for the elapsed time (capped at ceiling), debits

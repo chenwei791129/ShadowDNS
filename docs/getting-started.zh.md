@@ -25,7 +25,7 @@ make build
 
 ## 3. 準備 GeoIP 資料庫
 
-ShadowDNS 從 `named.conf` 的 `geoip-directory` 選項讀取 mmdb 目錄（例如 `/usr/local/share/GeoIP/`）。有設定 `geoip-directory` 時，以下兩個檔案**必須存在**，缺一就拒絕啟動：
+若在 `named.conf` 設定 `geoip-directory`，指定的目錄（例如 `/usr/local/share/GeoIP/`）**必須包含兩種 mmdb 資料庫**，缺一就無法啟動 ShadowDNS。也可以用商用版 `GeoIP2-*` 取代下列 GeoLite2 檔案：
 
 ```text
 /usr/local/share/GeoIP/GeoLite2-Country.mmdb
@@ -59,7 +59,7 @@ ShadowDNS 預設監聽 `:53`（UDP 與 TCP），可用 `--listen` 覆寫。
     --dry-run
 ```
 
-`--dry-run` 會載入設定與 zone、輸出摘要後直接結束，不開啟任何 listener。Exit code 為 0 即代表設定有效。
+`--dry-run` 會載入設定與 zone、輸出摘要後直接結束，不開啟任何 listener。Exit code 為 0 即代表設定有效。`type` 不是 `master` 的 zone（包括 `primary`）會被略過，因此請確認摘要中的 `zones` 數量符合預期。
 
 ## 下一步
 

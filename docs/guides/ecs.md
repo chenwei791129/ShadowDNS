@@ -11,7 +11,7 @@ ECS is **disabled by default**, matching BIND (which removed its experimental EC
 ECS processing is controlled by a single CLI flag:
 
 ```bash
-shadowdns --config /etc/shadowdns/shadowdns.yaml --ecs-enable
+shadowdns --named-conf /etc/shadowdns/named.conf --config /etc/shadowdns/shadowdns.yaml --ecs-enable
 ```
 
 - `--ecs-enable` defaults to `false`. It is read only at startup — SIGHUP does not change it.

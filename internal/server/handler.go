@@ -22,7 +22,7 @@ import (
 
 // queryOpt is the result of the single per-query EDNS0 OPT parse. It feeds
 // response assembly, UDP payload sizing, and query-log extraction so the
-// hot path never iterates the options more than once (design: single-parse).
+// hot path never iterates the options more than once.
 type queryOpt struct {
 	present bool
 	version uint8
@@ -463,7 +463,7 @@ func (s *Server) handleRootQuery(
 	// a live ephemeral TXT at a CNAME'd qname overrides the CNAME for TXT
 	// queries. Intentional RFC 1034 §3.6.2 deviation scoped to TXT qtype;
 	// lookupEphemeralTXT is a no-op for other qtypes and an empty store.
-	// See docs/ephemeral-api.md §"Ephemeral TXT 覆蓋 exact CNAME".
+	// See docs/adr/0008-ephemeral-txt-over-cname.md.
 	if answer := s.lookupEphemeralTXT(qname, qnameOrig, qtype); answer != nil {
 		replyWithAnswer(w, req, qo, answer)
 		return
@@ -556,7 +556,7 @@ func (s *Server) collapseRootCNAME(
 		}})
 	default: // zone.CollapseNoData
 		// Short-circuit straight to the negative reply — never fall through
-		// to wildcard synthesis for the original qname (design D4; the qname
+		// to wildcard synthesis for the original qname (the qname
 		// demonstrably exists or is wildcard-covered, so RFC 4592 forbids
 		// synthesizing from another wildcard).
 		s.negativeReply(w, req, qo, rootZone, nil, match, qname, rootZone.SOA)
@@ -642,7 +642,7 @@ func (s *Server) handleBackupQuery(
 	// chain-derived NODATA (nodata=true, collapse entry points only) or a
 	// fully-withheld existing name (no records, non-empty withheld)
 	// short-circuits to the negative reply — never fall through to later
-	// stages or wildcard synthesis (design D4 / RFC 4592: an existing owner
+	// stages or wildcard synthesis (RFC 4592: an existing owner
 	// name blocks wildcard matching). (nil, false, nil) means stage miss.
 	// Non-collapse stages pass nodata=false.
 	answered := func(rrs []dns.RR, nodata bool, withheld []alias.WithheldRecord) bool {

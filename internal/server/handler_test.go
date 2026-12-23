@@ -644,7 +644,7 @@ func TestBackupAlias_WildcardMixedCaseQuery_OwnerPreservesCase(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// CNAME chain collapsing — root query path (design D4/D5/D6)
+// CNAME chain collapsing — root query path
 // ---------------------------------------------------------------------------
 
 func makeAAAARecord(name, ip string, ttl uint32) *dns.AAAA {

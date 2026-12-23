@@ -73,8 +73,8 @@ options {
 // Query logging (optional)
 //
 // ShadowDNS understands the BIND9 logging{} block for the "queries" category
-// and writes per-query log lines in BIND's exact format, so existing log
-// parsers keep working unchanged.
+// and writes each query in BIND's line format, so existing log
+// parsers keep working.
 //
 // Notes:
 //   - Only a file channel wired to "category queries" is honored; other
@@ -82,8 +82,9 @@ options {
 //   - BIND's built-in rotation parameters (versions/size) are NOT implemented;
 //     if present they are ignored with a startup warning. Use logrotate with
 //     a postrotate hook that sends SIGUSR1 to reopen the file instead.
-//   - Settings take effect at startup only; SIGHUP reload does not re-apply
-//     logging{} changes.
+//   - SIGHUP applies logging{} changes.
+//   - Move this block to the root named.conf to enable it. ShadowDNS
+//     does not apply logging{} from included files, and gives no warning.
 //   - Keep the log path under /var/log/shadowdns/ when running under the
 //     bundled systemd unit (ProtectSystem=strict only whitelists that
 //     directory), or extend ReadWritePaths= via a systemd override.

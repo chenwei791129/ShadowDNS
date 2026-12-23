@@ -3,9 +3,9 @@
 // `example.net` and collapse_cname_chain enabled, plus a control group
 // `plain.example.org` without the flag) in an isolated temp dir — the shared
 // testdata/integration/ fixtures are deliberately untouched so their response
-// assertions keep proving the flag-off default. The six query shapes of the
-// design's Implementation Contract table are reproduced over the wire, plus
-// the AXFR-never-collapses and opt-in-default-off spec requirements.
+// assertions still verify the default behavior. These tests cover six query
+// shapes over the wire and verify that AXFR always returns the full chain
+// and that A queries do too unless the alias group enables collapsing.
 package integration_test
 
 import (

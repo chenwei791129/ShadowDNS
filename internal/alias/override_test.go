@@ -504,7 +504,7 @@ func TestResolve_CNAMEFollowing_WildcardInZone(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// CNAME chain collapsing — backup-path collapse entry points (design D4/D5)
+// CNAME chain collapsing — backup query path
 // ---------------------------------------------------------------------------
 
 func cnameWithTTL(owner, target string, ttl uint32) *dns.CNAME {
