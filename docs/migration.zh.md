@@ -45,7 +45,7 @@ ShadowDNS 的存取控制模型與 BIND 有一個切換前必須內化的差異�
 - **全域 `options` 中的 `allow-transfer { ... };` 是 ShadowDNS 會執行的 AXFR ACL。** 只有清單中的來源 IP 能取得 AXFR，其餘一律收到 REFUSED。空清單則拒絕所有傳送。清單只接受 IP 位址與 CIDR；`none`、`any` 與 ACL 名稱會讓啟動失敗。適用前提的 slave IP 清單、Phase 2 的 AXFR 檢查與疑難排解 FAQ 都以此為前提。
 - **view 與 zone 範圍的 `allow-query` / `allow-recursion` / `allow-transfer` 不會被強制。** 這類指令在載入時會被丟棄 —— view 範圍的會記 WARN 並附「does not enforce」訊息，zone 範圍的則靜默跳過。兩者對 ACL 都無作用：ShadowDNS 完全不以 client ACL 限制**查詢**應答，只要 client 經 `match-clients` 命中某 view，該 view 的 zone 就會被服務。若你的 BIND 部署靠 view 範圍的 `allow-query` 對特定 client 隱藏 zone，請改用 `match-clients` 複製該邊界（讓該 client 落在不含那些 zone 的 view），而非期待 `allow-query` 被遵守。
 
-fail-closed doctrine 仍套用於 view 選擇：無法評估的 `match-clients` 元素（未知 token、未定義 `acl`）永遠不會命中，因此只含這類元素的 view 不服務任何 client。位於排除條件內的失效規則則是例外，見 [Fail-closed doctrine](configuration/named-conf.md#fail-closed-doctrine)。
+view 選擇採 fail-closed 原則：無法評估的 `match-clients` 元素（未知 token、未定義 `acl`）即使位於排除條件內，也不會放寬存取。只含這類元素的 view 不服務任何 client。見 [Fail-closed doctrine](configuration/named-conf.md#fail-closed-doctrine)。
 
 ---
 

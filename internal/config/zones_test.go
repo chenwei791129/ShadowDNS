@@ -1795,7 +1795,7 @@ view "internal" {
 		t.Fatalf("negated undefined reference must not be fatal, got: %v", err)
 	}
 	mc := cfg.Views[0].MatchClients
-	// `!trusted` → rejectAllElement (`!any`); `any` is preserved after it.
+	// `!trusted` becomes `!any`; `any` is preserved after it.
 	if len(mc) != 2 {
 		t.Fatalf("expected 2 elements (reject sentinel + any), got %d: %+v", len(mc), mc)
 	}
@@ -1810,11 +1810,10 @@ view "internal" {
 	}
 }
 
-// A NEGATED reference to a DEFINED acl that resolved to EMPTY must also be
-// replaced by a list-rejecting `!any` (fail-closed), not kept as a never-firing
-// reference that would silently let a following `any` widen the list to accept
-// everyone. The acl resolves to empty either because it is declared empty or
-// because its own members were dropped fail-closed.
+// A NEGATED reference to an acl that excludes nobody must not let a following
+// `any` accept everyone. An empty acl is replaced by a list-rejecting `!any`. An
+// acl whose only member is undefined might have matched anyone, so the exclusion
+// covers everyone.
 func TestLoadNamedConf_NegatedReferenceToEmptyAclRejectsList(t *testing.T) {
 	cases := []struct {
 		name    string
@@ -1847,12 +1846,13 @@ view "internal" {
 				t.Fatalf("negated reference to empty acl must not be fatal, got: %v", err)
 			}
 			mc := cfg.Views[0].MatchClients
-			// `!trusted` → rejectAllElement (`!any`); `any` preserved after it.
 			if len(mc) != 2 {
-				t.Fatalf("expected 2 elements (reject sentinel + any), got %d: %+v", len(mc), mc)
+				t.Fatalf("expected 2 elements (exclusion of everyone + any), got %d: %+v", len(mc), mc)
 			}
-			if mc[0].Kind != ElemAny || !mc[0].Negated {
-				t.Errorf("negated reference to an empty acl must become a list-rejecting !any, got %+v", mc[0])
+			excludesAll := mc[0].Kind == ElemAny ||
+				(mc[0].Kind == ElemRef && len(mc[0].Sub) == 1 && mc[0].Sub[0].Kind == ElemAny && !mc[0].Sub[0].Negated)
+			if !mc[0].Negated || !excludesAll {
+				t.Errorf("first element must exclude everyone, got %+v", mc[0])
 			}
 			if mc[1].Kind != ElemAny || mc[1].Negated {
 				t.Errorf("trailing any must survive unchanged, got %+v", mc[1])
