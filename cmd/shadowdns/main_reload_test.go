@@ -991,7 +991,7 @@ func TestReloadMetrics_StartupGaugeInitialised(t *testing.T) {
 
 	cancel()
 	select {
-	case <-done:
+	case <-done: //nolint:errcheck // only waits for the exit
 	case <-time.After(2 * time.Second):
 		t.Fatal("run did not exit within 2s after cancel")
 	}
@@ -1050,7 +1050,7 @@ func TestSigusr1AfterReload(t *testing.T) {
 
 		cancel()
 		select {
-		case <-done:
+		case <-done: //nolint:errcheck // only waits for the exit
 		case <-time.After(2 * time.Second):
 			t.Fatal("run did not exit within 2s after cancel")
 		}
@@ -1102,7 +1102,7 @@ func TestSigusr1AfterReload(t *testing.T) {
 
 		cancel()
 		select {
-		case <-done:
+		case <-done: //nolint:errcheck // only waits for the exit
 		case <-time.After(2 * time.Second):
 			t.Fatal("run did not exit within 2s after cancel")
 		}

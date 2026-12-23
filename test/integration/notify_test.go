@@ -237,14 +237,14 @@ func startShadowDNS(t *testing.T, namedConf string, extraArgs ...string) (*exec.
 			cleanup := func() {
 				if cmd.Process != nil {
 					_ = cmd.Process.Signal(syscall.SIGTERM)
-					<-waitCh
+					<-waitCh //nolint:errcheck // only waits for the exit
 				}
 			}
 			return cmd, buf, cleanup
 		}
 
 		_ = cmd.Process.Signal(syscall.SIGKILL)
-		<-waitCh
+		<-waitCh //nolint:errcheck // only waits for the exit
 		attempts = append(attempts, attemptLog{port: port, outcome: outcome, out: buf.String()})
 	}
 
@@ -280,7 +280,7 @@ func awaitStartupOutcome(buf *syncBuffer, waitCh <-chan error) startupOutcome {
 			return o
 		}
 		select {
-		case <-waitCh:
+		case <-waitCh: //nolint:errcheck // only waits for the exit
 			// Re-check: the signal may have landed between poll and exit.
 			if o, ok := classifyStartupOutput(buf.String()); ok {
 				return o

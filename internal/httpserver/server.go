@@ -81,7 +81,7 @@ func Serve(ctx context.Context, srv *http.Server, label string, start func() err
 	case <-ctx.Done():
 		Drain(srv, label, logger)
 		// Drain start()'s final error (http.ErrServerClosed on a clean stop).
-		<-errCh
+		<-errCh //nolint:errcheck // only waits for the exit
 		return nil
 	case err := <-errCh:
 		if errors.Is(err, http.ErrServerClosed) {

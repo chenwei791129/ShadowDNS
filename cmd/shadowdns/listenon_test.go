@@ -194,7 +194,7 @@ include "` + masterZones + `";
 	time.Sleep(200 * time.Millisecond)
 
 	cancel()
-	<-done
+	<-done //nolint:errcheck // only waits for the exit
 
 	logOut := formatObserved(observed)
 	if !strings.Contains(logOut, "restart") {
@@ -279,7 +279,7 @@ include "` + masterZones + `";
 	time.Sleep(200 * time.Millisecond)
 
 	cancel()
-	<-done
+	<-done //nolint:errcheck // only waits for the exit
 
 	logOut := formatObserved(observed)
 	// Drift across the v6 family must trigger the restart hint.

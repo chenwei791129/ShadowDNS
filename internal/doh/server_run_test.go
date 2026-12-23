@@ -73,14 +73,14 @@ func TestServer_RunServesThenShutsDown(t *testing.T) {
 	}
 	if !served {
 		cancel()
-		<-done
+		<-done //nolint:errcheck // only waits for the exit
 		t.Fatalf("DoH HTTPS endpoint never served a query; last error: %v", lastErr)
 	}
 
 	// Shut down and confirm the listener stops accepting.
 	cancel()
 	select {
-	case <-done:
+	case <-done: //nolint:errcheck // only waits for the exit
 	case <-time.After(3 * time.Second):
 		t.Fatal("runWith did not return after context cancellation")
 	}
@@ -135,7 +135,7 @@ func TestServer_RunBindsListenersDuringInitialDelay(t *testing.T) {
 	defer func() {
 		cancel()
 		select {
-		case <-done:
+		case <-done: //nolint:errcheck // only waits for the exit
 		case <-time.After(3 * time.Second):
 			t.Error("runWith did not return after context cancellation")
 		}
