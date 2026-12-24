@@ -176,7 +176,7 @@ Before starting any cutover work, confirm each of the following environment cond
 ### Phase 2: Slave Cutover
 
 !!! warning "Check transfers before cutover"
-    A zone whose records exceed 64 KiB cannot be transferred, and backup zones do not send NOTIFY. See [SOA Inheritance and Zone Transfers](guides/zone-aliasing.md#soa-inheritance-and-zone-transfers).
+    Backup zones do not send NOTIFY, and some backup overrides are missing from transfers. See [SOA Inheritance and Zone Transfers](guides/zone-aliasing.md#soa-inheritance-and-zone-transfers).
 
 **Goal**: Have the management system officially generate the `aliases:` section of `shadowdns.yaml`, point the BIND slaves' master to ShadowDNS one host at a time, and verify AXFR synchronization is correct.
 

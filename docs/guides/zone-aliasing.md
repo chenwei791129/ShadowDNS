@@ -91,7 +91,6 @@ A record type that carries a domain name in its RDATA but is **not** in the cove
 - NOTIFY target addresses come **only from A and AAAA records in the same zone**. A name server without one is skipped with a DEBUG log. Failed messages are retried after 1, 2 and 4 seconds, up to 10 seconds in total.
 
 !!! warning "Known AXFR limitations"
-    - All records other than the SOA are sent in one DNS message, so the transfer fails when they exceed 64 KiB (roughly 2,000 short A records). The log shows `AXFR stream error`.
     - If the root has no record with the same name and type as a backup override, the override appears in query answers but not in the transfer.
 
 ## Configuration Example

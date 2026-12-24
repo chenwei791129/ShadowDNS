@@ -88,7 +88,6 @@ RDATA 帶有網域名稱、但**不在**涵蓋清單內的 record type（例如 
 - NOTIFY 的目標位址**只取自同一 zone 內的 A 與 AAAA 紀錄**。沒有這類紀錄的 name server 會被跳過，並記錄 DEBUG。失敗時於 1、2、4 秒後重試，總時間最多 10 秒。
 
 !!! warning "已知的 AXFR 限制"
-    - SOA 以外的所有紀錄都放在同一個 DNS message 中，超過 64 KiB 時（約 2,000 筆短名稱的 A 紀錄）傳送會失敗，日誌會出現 `AXFR stream error`。
     - 若 root 中沒有與備援覆寫紀錄同名、同類型的紀錄，查詢仍會取得該筆覆寫紀錄，但傳送內容不會包含它。
 
 ## 設定範例
