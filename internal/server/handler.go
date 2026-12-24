@@ -476,7 +476,7 @@ func (s *Server) handleRootQuery(
 			if s.collapseRootCNAME(w, req, qo, rootZone, match, qname, qnameOrig, qtype, cnames, st) {
 				return
 			}
-			replyWithAnswer(w, req, qo, rootZone.FollowCNAME(nil, cnames, qtype))
+			replyWithCNAMEChain(w, req, qo, rootZone, rootZone.FollowCNAME(nil, cnames, qtype))
 			return
 		}
 	}
@@ -507,7 +507,7 @@ func (s *Server) handleRootQuery(
 			if s.collapseRootCNAME(w, req, qo, rootZone, match, qname, qnameOrig, qtype, wCNAMEs, st) {
 				return
 			}
-			replyWithAnswer(w, req, qo, rootZone.FollowCNAME(nil, rewriteWildcardOwner(wCNAMEs, qnameOrig), qtype))
+			replyWithCNAMEChain(w, req, qo, rootZone, rootZone.FollowCNAME(nil, rewriteWildcardOwner(wCNAMEs, qnameOrig), qtype))
 			return
 		}
 	}
@@ -991,9 +991,38 @@ func replyRcode(w dnsutil.ResponseWriter, req *dns.Msg, qo queryOpt, rcode uint1
 // OPT record is attached before truncation so it counts toward the budget
 // and is never dropped (RFC 6891).
 func replyWithAnswer(w dnsutil.ResponseWriter, req *dns.Msg, qo queryOpt, answer []dns.RR) {
-	m := dnsutil.Reply(req, dns.RcodeSuccess)
+	replyWithAnswerAuth(w, req, qo, answer, dns.RcodeSuccess, nil)
+}
+
+// replyWithCNAMEChain answers with a CNAME chain that FollowCNAME could not
+// finish inside the zone. When the last hop is an in-zone name, the answer
+// carries the zone SOA (TTL capped per RFC 2308) in authority, and the rcode is
+// NXDOMAIN if that target does not exist, NOERROR if it exists without the
+// queried type (RFC 2308 §2.1, §2.2). Chains that leave the zone are unchanged.
+func replyWithCNAMEChain(w dnsutil.ResponseWriter, req *dns.Msg, qo queryOpt, rootZone *zone.Zone, answer []dns.RR) {
+	last, ok := answer[len(answer)-1].(*dns.CNAME)
+	if !ok || rootZone.SOA == nil {
+		replyWithAnswer(w, req, qo, answer)
+		return
+	}
+	target := dnsutil.LookupKey(last.Target)
+	if !dnsutil.IsInZone(target, rootZone.Origin) {
+		replyWithAnswer(w, req, qo, answer)
+		return
+	}
+	rcode := uint16(dns.RcodeSuccess)
+	if !rootZone.Exists(target) && !rootZone.HasWildcard(target) {
+		rcode = dns.RcodeNameError
+	}
+	replyWithAnswerAuth(w, req, qo, answer, rcode, []dns.RR{cappedSOA(rootZone.SOA)})
+}
+
+// replyWithAnswerAuth writes answer with the given rcode and authority section.
+func replyWithAnswerAuth(w dnsutil.ResponseWriter, req *dns.Msg, qo queryOpt, answer []dns.RR, rcode uint16, ns []dns.RR) {
+	m := dnsutil.Reply(req, rcode)
 	m.Authoritative = true
 	m.Answer = answer
+	m.Ns = ns
 	attachOPT(m, qo)
 
 	if dnsutil.IsUDP(w) {
