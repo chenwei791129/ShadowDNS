@@ -116,3 +116,24 @@ func TestApplyFile_PreservesOwnership(t *testing.T) {
 		t.Errorf("post-apply gid = %d, want %d", afterStat.Gid, wantGID)
 	}
 }
+
+// A symlink among the files must be refused before any other file is rewritten:
+// deleting only part of an RRSet would change answers.
+func TestApplyAll_SymlinkRefusedBeforeAnyWrite(t *testing.T) {
+	dir := t.TempDir()
+	first, link := filepath.Join(dir, "a"), filepath.Join(dir, "z")
+	for _, path := range []string{first, filepath.Join(dir, "target")} {
+		if err := os.WriteFile(path, []byte("original\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink("target", link); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApplyAll(map[string][]byte{first: nil, link: nil}, zap.NewNop()); err == nil {
+		t.Fatal("want a symlink refusal")
+	}
+	if got, err := os.ReadFile(first); err != nil || string(got) != "original\n" {
+		t.Errorf("first file = %q (%v), want it unchanged", got, err)
+	}
+}

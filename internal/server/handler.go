@@ -683,7 +683,8 @@ func (s *Server) handleBackupQuery(
 	//
 	// RRL account-name note (alias wildcard paths below): the wildcard owner
 	// returned here is the root-namespace node ("*.<root-origin>"), which is the
-	// real synthesis source, whereas non-wildcard backup answers key on the
+	// synthesis source for inherited answers. Wildcard overrides use their own
+	// stored owner instead. Non-wildcard backup answers always key on the
 	// backup-namespace query name. This asymmetry is intentional: it is the
 	// actual wildcard node ("*.<backup-origin>" does not exist as a real node),
 	// and because the RRL key also includes the client block, aggregating every
@@ -700,7 +701,7 @@ func (s *Server) handleBackupQuery(
 			// Set the wildcard-owner RRL account before answered (a closure
 			// over qo) fires so the flood aggregates per wildcard owner.
 			var wcOwner string
-			rrs, nodata, wcOwner, withheld = alias.ResolveWildcardCollapse(qnameOrig, qtype, match.MatchedZone, backupOriginalCase, rootZone, rewriteRDATALabels)
+			rrs, nodata, wcOwner, withheld = alias.ResolveWildcardCollapse(qnameOrig, qtype, match.MatchedZone, backupOriginalCase, backupZone, rootZone, rewriteRDATALabels)
 			if len(rrs) > 0 {
 				qo.rrlWildcardOwner = dnsutil.LookupKey(wcOwner)
 			}
@@ -713,7 +714,7 @@ func (s *Server) handleBackupQuery(
 			return
 		}
 
-		records, wcOwner, withheld := alias.ResolveWildcard(qnameOrig, qtype, match.MatchedZone, backupOriginalCase, rootZone, rewriteRDATALabels)
+		records, wcOwner, withheld := alias.ResolveWildcard(qnameOrig, qtype, match.MatchedZone, backupOriginalCase, backupZone, rootZone, rewriteRDATALabels)
 		if len(records) > 0 {
 			qo.rrlWildcardOwner = dnsutil.LookupKey(wcOwner)
 		}
@@ -830,12 +831,9 @@ func backupZoneHasName(backupZone *zone.Zone, rootZone *zone.Zone, match alias.M
 		return true
 	}
 
-	// Check wildcard match in root zone.
-	if rootZone.HasWildcard(rootQName) {
-		return true
-	}
-
-	return false
+	// Check wildcard match in either zone.
+	_, _, found := rootZone.LookupWildcardOverlay(rootQName, 0, backupZone, qname)
+	return found
 }
 
 // handleTransfer routes AXFR/IXFR requests through the ACL and then dispatches

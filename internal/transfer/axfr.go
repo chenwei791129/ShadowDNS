@@ -205,6 +205,30 @@ func buildAliasRecords(rootZone, backupZone *zone.Zone, rootOrigin, backupOrigin
 	return result, withheld, skipped
 }
 
+// maxChunkLen bounds the uncompressed size of the records in one AXFR message.
+// Name compression can only point into the first 16 KiB of a message, so larger
+// messages save little.
+const maxChunkLen = 16 << 10
+
+// axfrMessages groups records in order between the opening and closing SOA.
+// A record larger than maxChunkLen gets a message of its own.
+func axfrMessages(soa *dns.SOA, records []dns.RR) [][]dns.RR {
+	messages := [][]dns.RR{{soa}}
+	start, size := 0, 0
+	for i, rr := range records {
+		n := rr.Len()
+		if i > start && size+n > maxChunkLen {
+			messages = append(messages, records[start:i])
+			start, size = i, 0
+		}
+		size += n
+	}
+	if start < len(records) {
+		messages = append(messages, records[start:])
+	}
+	return append(messages, []dns.RR{soa})
+}
+
 // streamAXFR sends the AXFR message sequence: SOA → records → SOA. It stops at the
 // first write error. A panic while packing is recovered here so that it is logged
 // as a transfer failure and never answered with a SERVFAIL mid-stream.
@@ -220,10 +244,7 @@ func streamAXFR(w dnsutil.ResponseWriter, req *dns.Msg, soa *dns.SOA, records []
 		}()
 		reply := dnsutil.Reply(req, dns.RcodeSuccess)
 		reply.Authoritative = true
-		for _, rrs := range [][]dns.RR{{soa}, records, {soa}} {
-			if len(rrs) == 0 {
-				continue
-			}
+		for _, rrs := range axfrMessages(soa, records) {
 			// The write hands the buffer back to the server, so every message
 			// needs its own.
 			m := reply.Copy()

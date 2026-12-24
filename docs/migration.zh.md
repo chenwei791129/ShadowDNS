@@ -176,7 +176,7 @@ fail-closed doctrine 仍套用於 view 選擇：無法評估的 `match-clients` 
 ### Phase 2：Slave 切換
 
 !!! warning "切換前請先檢查 zone transfer"
-    紀錄超過 64 KiB 的 zone 無法傳送，備援 zone 也不會送出 NOTIFY。見 [SOA 繼承與 zone transfer](guides/zone-aliasing.md#soa-繼承與-zone-transfer)。
+    備援 zone 不會送出 NOTIFY，部分備援覆寫紀錄也不會出現在傳送內容中。見 [SOA 繼承與 zone transfer](guides/zone-aliasing.md#soa-繼承與-zone-transfer)。
 
 **目標**：讓管理系統正式產出 `shadowdns.yaml` 的 `aliases:` 區段，逐台將 BIND slave 的 master 指向 ShadowDNS，驗證 AXFR 同步正確。
 

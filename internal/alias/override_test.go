@@ -241,7 +241,7 @@ func TestResolveWildcard_NilRootZone_DoesNotPanic(t *testing.T) {
 			t.Errorf("ResolveWildcard panicked with nil rootZone: %v", r)
 		}
 	}()
-	rrs, _, _ := ResolveWildcard("backup.com.", dns.TypeA, "backup.com.", "backup.com.", nil, false)
+	rrs, _, _ := ResolveWildcard("backup.com.", dns.TypeA, "backup.com.", "backup.com.", nil, nil, false)
 	if rrs != nil {
 		t.Errorf("expected nil, got %v", rrs)
 	}
@@ -457,7 +457,7 @@ func TestResolveWildcard_BackupOriginalCase(t *testing.T) {
 	rootZone := buildZone("root.com.")
 	rootZone.AddRR(newA("*.root.com.", "10.0.0.42"))
 
-	rrs, wcOwner, _ := ResolveWildcard("any.example.com.", dns.TypeA, "example.com.", "Example.com.", rootZone, false)
+	rrs, wcOwner, _ := ResolveWildcard("any.example.com.", dns.TypeA, "example.com.", "Example.com.", nil, rootZone, false)
 	// The wildcard owner is the root-namespace "*." node the answer was
 	// synthesized from, NOT the per-label rewritten qname — this is the stable
 	// RRL aggregation key for all labels covered by the wildcard.
@@ -720,7 +720,7 @@ func TestResolveWildcardCollapse_WildcardCNAMEStart(t *testing.T) {
 		t.Fatalf("test setup: wildcard CNAME lookup found=%v len=%d", found, len(storedWildcard))
 	}
 
-	rrs, nodata, wcOwner, _ := ResolveWildcardCollapse("HoSt.w.BaCkup.Com.", dns.TypeA, "backup.com.", "Backup.Com.", rootZone, false)
+	rrs, nodata, wcOwner, _ := ResolveWildcardCollapse("HoSt.w.BaCkup.Com.", dns.TypeA, "backup.com.", "Backup.Com.", nil, rootZone, false)
 
 	if nodata {
 		t.Fatal("nodata = true, want false")
@@ -752,7 +752,7 @@ func TestResolveWildcardCollapse_NoData(t *testing.T) {
 	rootZone := buildZone("root.com.",
 		cnameWithTTL("*.w.root.com.", "ghost.root.com.", 300),
 	)
-	rrs, nodata, _, _ := ResolveWildcardCollapse("host.w.backup.com.", dns.TypeA, "backup.com.", "backup.com.", rootZone, false)
+	rrs, nodata, _, _ := ResolveWildcardCollapse("host.w.backup.com.", dns.TypeA, "backup.com.", "backup.com.", nil, rootZone, false)
 	if !nodata {
 		t.Fatal("nodata = false, want true (dangling wildcard chain tail)")
 	}
@@ -767,9 +767,9 @@ func TestResolveWildcardCollapse_PlainQtypeMatchesResolveWildcard(t *testing.T) 
 	build := func() *zone.Zone {
 		return buildZone("root.com.", aWithTTL("*.root.com.", "192.0.2.5", 300))
 	}
-	want, wantOwner, _ := ResolveWildcard("any.Backup.Com.", dns.TypeA, "backup.com.", "Backup.Com.", build(), false)
+	want, wantOwner, _ := ResolveWildcard("any.Backup.Com.", dns.TypeA, "backup.com.", "Backup.Com.", nil, build(), false)
 
-	rrs, nodata, gotOwner, _ := ResolveWildcardCollapse("any.Backup.Com.", dns.TypeA, "backup.com.", "Backup.Com.", build(), false)
+	rrs, nodata, gotOwner, _ := ResolveWildcardCollapse("any.Backup.Com.", dns.TypeA, "backup.com.", "Backup.Com.", nil, build(), false)
 
 	if nodata {
 		t.Fatal("nodata = true, want false")
@@ -888,7 +888,7 @@ func TestResolveWildcard_UncoveredNameBearing_Withheld(t *testing.T) {
 	rootZone := buildZone("root.com.")
 	rootZone.AddRR(newNSEC("*.root.com.", "next.root.com."))
 
-	rrs, wcOwner, withheld := ResolveWildcard("any.backup.com.", dns.TypeNSEC, "backup.com.", "backup.com.", rootZone, false)
+	rrs, wcOwner, withheld := ResolveWildcard("any.backup.com.", dns.TypeNSEC, "backup.com.", "backup.com.", nil, rootZone, false)
 
 	if len(rrs) != 0 {
 		t.Fatalf("expected no records, got %d: %v", len(rrs), rrs)
@@ -937,7 +937,7 @@ func TestResolveCollapse_NilRootZone_DoesNotPanic(t *testing.T) {
 	if rrs, nodata, _ := ResolveCNAMEFallbackCollapse("q.backup.com.", dns.TypeA, "backup.com.", "backup.com.", nil, false); rrs != nil || nodata {
 		t.Errorf("ResolveCNAMEFallbackCollapse(nil root) = (%v, %v), want (nil, false)", rrs, nodata)
 	}
-	if rrs, nodata, owner, _ := ResolveWildcardCollapse("q.backup.com.", dns.TypeA, "backup.com.", "backup.com.", nil, false); rrs != nil || nodata || owner != "" {
+	if rrs, nodata, owner, _ := ResolveWildcardCollapse("q.backup.com.", dns.TypeA, "backup.com.", "backup.com.", nil, nil, false); rrs != nil || nodata || owner != "" {
 		t.Errorf("ResolveWildcardCollapse(nil root) = (%v, %v, %q), want (nil, false, \"\")", rrs, nodata, owner)
 	}
 }

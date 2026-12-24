@@ -36,6 +36,13 @@ const (
 //
 // MUST NOT panic on any input.
 func ParseFile(path string, origin string, logger *zap.Logger) (*Zone, error) {
+	return ParseFileIncludes(path, origin, nil, logger)
+}
+
+// ParseFileIncludes is ParseFile with a hook: onInclude, when not nil, receives
+// the absolute path of every $INCLUDE file, nested ones too, before that file is
+// read. An error it returns fails the parse.
+func ParseFileIncludes(path string, origin string, onInclude func(path string) error, logger *zap.Logger) (*Zone, error) {
 	if logger == nil {
 		logger = zap.NewNop()
 	}
@@ -76,7 +83,7 @@ func ParseFile(path string, origin string, logger *zap.Logger) (*Zone, error) {
 	// directory; the library's default only allows a subtree. Zone files come
 	// from trusted operator config, not network input.
 	zp.IncludeAllowFunc = func(string, string) bool { return true }
-	zp.IncludeFS = includeFS{}
+	zp.IncludeFS = includeFS{onOpen: onInclude}
 
 	// Tally byte-identical RRs that AddRR discards, mirroring the backup-override
 	// drop-summary shape (classify.go): per-duplicate DEBUG plus one per-zone
@@ -170,10 +177,18 @@ func sortSVCBPairs(pairs []svcb.Pair) {
 
 // includeFS opens $INCLUDE targets for the zone parser, which strips the leading
 // slash of the absolute path, and passes them through normalizeDirectives.
-type includeFS struct{}
+type includeFS struct {
+	onOpen func(path string) error // may be nil
+}
 
-func (includeFS) Open(name string) (fs.File, error) {
-	f, err := os.Open("/" + name)
+func (i includeFS) Open(name string) (fs.File, error) {
+	path := "/" + name
+	if i.onOpen != nil {
+		if err := i.onOpen(path); err != nil {
+			return nil, err
+		}
+	}
+	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
 	}

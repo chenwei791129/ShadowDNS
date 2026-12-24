@@ -50,6 +50,7 @@ func BuildState(
 	zoneOrigins := make(map[string][]string)
 	fingerprints := make(map[string]map[string]zoneFingerprint)
 	viewRuleSets := make([]view.NamedRuleSet, 0, len(cfg.Views))
+	includes := &includeFingerprints{mode: mode, byPath: make(map[string]*includeFingerprint)}
 	var summary BuildSummary
 
 	for _, v := range cfg.Views {
@@ -67,7 +68,7 @@ func BuildState(
 		for _, z := range v.Zones {
 			origin := z.Name + "."
 
-			parsed, fp, reused, err := loadZone(z, origin, prev, v.Name, mode, aliases, logger)
+			parsed, fp, reused, err := loadZone(z, origin, prev, v.Name, mode, includes, aliases, logger)
 			if err != nil {
 				return ServerState{}, BuildSummary{}, fmt.Errorf("view %q zone %q: %w", v.Name, z.Name, err)
 			}
@@ -154,8 +155,8 @@ func BuildState(
 }
 
 // loadZone returns the *zone.Zone for the given zone config entry. When the
-// fingerprint of the zone file matches the one stored in prev (and mode allows
-// reuse), the existing pointer from prev is returned without re-reading the
+// zone file and all its includes match their fingerprints in prev and mode
+// allows reuse, loadZone returns the existing pointer without re-parsing the
 // file. Otherwise the zone file is parsed from disk.
 //
 // The returned zoneFingerprint is always the freshly-computed one for the
@@ -168,6 +169,7 @@ func loadZone(
 	prev *ServerState,
 	viewName string,
 	mode VerifyMode,
+	includes *includeFingerprints,
 	aliases config.AliasMap,
 	logger *zap.Logger,
 ) (*zone.Zone, zoneFingerprint, bool, error) {
@@ -194,20 +196,33 @@ func loadZone(
 		if prevIsBackup == nowIsBackup {
 			if prevFPs, ok := prev.Fingerprints[viewName]; ok {
 				if prevFP, ok := prevFPs[origin]; ok {
-					if !fp.changed(prevFP, mode) {
-						if z := prev.RootZones[viewName][origin]; z != nil {
-							return z, fp, true, nil
-						}
-						if z := prev.BackupZones[viewName][origin]; z != nil {
-							return z, fp, true, nil
-						}
+					prevZone := prev.RootZones[viewName][origin]
+					if prevZone == nil {
+						prevZone = prev.BackupZones[viewName][origin]
+					}
+					// Relative $INCLUDE paths depend on the zone file's location.
+					if prevZone != nil && (len(prevFP.includes) == 0 || prevZone.Path == z.File) && !fp.changed(prevFP, mode) && !includes.changed(prevFP.includes) {
+						fp.includes = prevFP.includes
+						return prevZone, fp, true, nil
 					}
 				}
 			}
 		}
 	}
 
-	parsed, err := zone.ParseFile(z.File, origin, logger)
+	// Fingerprint each included file before it is read, like the zone file above:
+	// a change made while parsing is then detected by the next reload.
+	var onInclude func(string) error
+	if mode != VerifyModeNone {
+		onInclude = func(path string) error {
+			inc, err := includes.get(path)
+			if err == nil {
+				fp.includes = append(fp.includes, inc)
+			}
+			return err
+		}
+	}
+	parsed, err := zone.ParseFileIncludes(z.File, origin, onInclude, logger)
 	if err != nil {
 		return nil, zoneFingerprint{}, false, err
 	}

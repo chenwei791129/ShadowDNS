@@ -60,7 +60,7 @@ If an exact match returns no records, ShadowDNS removes one DNS label at a time 
 
 Unless [CNAME chain collapsing](cname-chain-collapsing.md) is on, a CNAME is followed only within the same zone, for at most 8 CNAME records. When the target is in another zone, the answer contains only the CNAME, even if ShadowDNS also serves that zone.
 
-ShadowDNS stores backup overrides (TXT, MX and SRV from the backup zone file) separately. An override replaces the root's entire record set for that name and type rather than merging with it. In query answers, overrides apply only to exact names: wildcard answers never use an override, and a CNAME is followed to the root's records.
+ShadowDNS stores backup overrides (TXT, MX and SRV from the backup zone file) separately. An override replaces the root's entire record set for that name and type rather than merging with it. A wildcard override answers for the names it covers, like any other wildcard. A CNAME is followed to the root's records.
 
 ### In-Bailiwick Rewrite
 
@@ -91,7 +91,6 @@ A record type that carries a domain name in its RDATA but is **not** in the cove
 - NOTIFY target addresses come **only from A and AAAA records in the same zone**. A name server without one is skipped with a DEBUG log. Failed messages are retried after 1, 2 and 4 seconds, up to 10 seconds in total.
 
 !!! warning "Known AXFR limitations"
-    - All records other than the SOA are sent in one DNS message, so the transfer fails when they exceed 64 KiB (roughly 2,000 short A records). The log shows `AXFR stream error`.
     - If the root zone has a CNAME, backup overrides at that name appear in query answers but not in AXFR. A CNAME cannot coexist with other records at the same name. ShadowDNS logs one WARN per omitted name and type.
 
 ## Configuration Example
