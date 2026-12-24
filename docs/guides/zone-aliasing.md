@@ -80,7 +80,7 @@ The **covered record types** — those whose RDATA name fields are rewritten —
 
 ### Withholding of Uncovered Name-Bearing Types
 
-A record type that carries a domain name in its RDATA but is **not** in the covered list (for example DNSSEC records such as `RRSIG` or `NSEC`, or the legacy mailbox types) is never emitted in a backup-zone answer: emitting it would expose the root domain in the RDATA while the owner name already says backup — leaking the very origin the alias is meant to hide. Instead, the record is **withheld**: the query gets an empty NODATA answer for that name and type (never NXDOMAIN, never SERVFAIL), a warning naming the withheld record type and owner is logged, and all other records in the zone are served normally. Whether a type is name-bearing is derived from the record type's RDATA metadata, so the protection is fail-closed — any future name-bearing type is withheld by default until it is explicitly added to the covered list. The same rule applies to synthesized alias zone transfers (AXFR); note that when a name exists in the root zone only through withheld record types, the transferred zone omits that name entirely, so a secondary answers NXDOMAIN for it while ShadowDNS itself answers NODATA.
+A record type that carries a domain name in its RDATA but is **not** in the covered list (for example DNSSEC records such as `RRSIG` or `NSEC`, or the legacy mailbox types) is never emitted in a backup-zone answer: emitting it would expose the root domain in the RDATA while the owner name already says backup — leaking the very origin the alias is meant to hide. Instead, the record is **withheld**: the query gets an empty NODATA answer for that name and type (never NXDOMAIN, never SERVFAIL), a warning naming the withheld record type and owner is logged, and all other records in the zone are served normally. Whether a type is name-bearing is derived from the record type's RDATA metadata, so the protection is fail-closed — any future name-bearing type is withheld by default until it is explicitly added to the covered list. The same rule applies to synthesized alias zone transfers (AXFR); note that when a name exists in the root zone only through withheld record types and has no backup override, the transferred zone omits that name entirely, so a secondary answers NXDOMAIN for it while ShadowDNS itself answers NODATA.
 
 ## SOA Inheritance and Zone Transfers
 
@@ -91,7 +91,7 @@ A record type that carries a domain name in its RDATA but is **not** in the cove
 - NOTIFY target addresses come **only from A and AAAA records in the same zone**. A name server without one is skipped with a DEBUG log. Failed messages are retried after 1, 2 and 4 seconds, up to 10 seconds in total.
 
 !!! warning "Known AXFR limitations"
-    - If the root has no record with the same name and type as a backup override, the override appears in query answers but not in the transfer.
+    - If the root zone has a CNAME, backup overrides at that name appear in query answers but not in AXFR. A CNAME cannot coexist with other records at the same name. ShadowDNS logs one WARN per omitted name and type.
 
 ## Configuration Example
 

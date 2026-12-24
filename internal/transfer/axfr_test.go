@@ -3,12 +3,14 @@ package transfer
 import (
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 
 	"github.com/miekg/dns"
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 
 	"github.com/chenwei791129/ShadowDNS/internal/testdns"
 	"github.com/chenwei791129/ShadowDNS/internal/zone"
@@ -634,5 +636,62 @@ func TestAXFR_ZoneLargerThanOneMessage(t *testing.T) {
 			}
 			prev = name
 		}
+	}
+}
+
+// The transfer must contain backup overrides that have no root record of the same
+// name and type (issue #88), except where the root has a CNAME: a zone cannot hold
+// other records next to it.
+func TestHandleAliasAXFR_OverridesWithoutRootCounterpart(t *testing.T) {
+	txt := func(name, text string) dns.RR {
+		return &dns.TXT{Hdr: dns.RR_Header{Name: name, Rrtype: dns.TypeTXT, Class: dns.ClassINET, Ttl: 300}, Txt: []string{text}}
+	}
+	root := buildTestZone("example.com.", []dns.RR{
+		txt("example.com.", "root"),
+		&dns.A{Hdr: dns.RR_Header{Name: "www.example.com.", Rrtype: dns.TypeA, Class: dns.ClassINET, Ttl: 300}, A: net.IPv4(192, 0, 2, 1)},
+		&dns.CNAME{Hdr: dns.RR_Header{Name: "alias.example.com.", Rrtype: dns.TypeCNAME, Class: dns.ClassINET, Ttl: 300}, Target: "www.example.com."},
+	})
+	backup := &zone.Zone{Origin: "example.net."}
+	for _, rr := range []dns.RR{
+		txt("example.net.", "replaces root"),
+		txt("_only.example.net.", "one"),
+		txt("_only.example.net.", "two"),
+		txt("www.example.net.", "next to root A"),
+		txt("Alias.example.net.", "next to root CNAME"),
+		&dns.MX{Hdr: dns.RR_Header{Name: "_only.example.net.", Rrtype: dns.TypeMX, Class: dns.ClassINET, Ttl: 300}, Preference: 10, Mx: "mail.example.net."},
+	} {
+		backup.AddRR(testdns.RR(rr))
+	}
+	core, logs := observer.New(zap.WarnLevel)
+
+	mux := dns.NewServeMux()
+	mux.HandleFunc(backup.Origin, func(w dns.ResponseWriter, req *dns.Msg) {
+		HandleAliasAXFR(testdns.Writer(w), testdns.Request(req), backup.Origin, backup.Origin, root, backup, false, zap.New(core))
+	})
+	addr, cleanup := startAXFRServer(t, mux)
+	defer cleanup()
+
+	var got []string
+	for _, rr := range collectAXFR(t, backup.Origin, addr) {
+		switch rr := rr.(type) {
+		case *dns.TXT:
+			got = append(got, rr.Hdr.Name+" TXT "+rr.Txt[0])
+		case *dns.MX:
+			got = append(got, rr.Hdr.Name+" MX "+rr.Mx)
+		}
+	}
+	slices.Sort(got)
+	want := []string{
+		"_only.example.net. MX mail.example.net.",
+		"_only.example.net. TXT one",
+		"_only.example.net. TXT two",
+		"example.net. TXT replaces root",
+		"www.example.net. TXT next to root A",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got  %q\nwant %q", got, want)
+	}
+	if n := logs.FilterMessageSnippet("left backup override out of AXFR").Len(); n != 1 {
+		t.Errorf("got %d warnings about skipped overrides, want 1", n)
 	}
 }
