@@ -2,10 +2,12 @@ package config
 
 import (
 	"bytes"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"go.uber.org/zap"
+	"go.uber.org/zap/zaptest/observer"
 )
 
 // ---------------------------------------------------------------------------
@@ -27,8 +29,7 @@ func TestParseLogging_ProductionShape(t *testing.T) {
 	category queries { queries_log; };
 };`
 
-	opts := OptionsBlock{} // no directory
-	cfg, _, _, err := ParseLogging([]byte(input), 0, "named.conf", opts, zap.NewNop())
+	cfg, _, _, err := ParseLogging([]byte(input), 0, "named.conf", zap.NewNop())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -52,30 +53,6 @@ func TestParseLogging_ProductionShape(t *testing.T) {
 	}
 }
 
-// TestParseLogging_RelativePath verifies that a relative file path is joined
-// with the options directory, matching zone file path semantics.
-func TestParseLogging_RelativePath(t *testing.T) {
-	input := `logging {
-	channel queries_log {
-		file "queries.log";
-		severity debug;
-	};
-	category queries { queries_log; };
-};`
-
-	opts := OptionsBlock{Directory: "/etc/namedb"}
-	cfg, _, _, err := ParseLogging([]byte(input), 0, "named.conf", opts, zap.NewNop())
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if cfg == nil {
-		t.Fatal("expected non-nil QueryLogConfig, got nil")
-	}
-	if cfg.FilePath != "/etc/namedb/queries.log" {
-		t.Errorf("FilePath: got %q, want %q", cfg.FilePath, "/etc/namedb/queries.log")
-	}
-}
-
 // TestParseLogging_MultiChannel verifies that when category queries lists
 // multiple channels, the first file channel is used and a warning is emitted.
 func TestParseLogging_MultiChannel(t *testing.T) {
@@ -94,8 +71,7 @@ func TestParseLogging_MultiChannel(t *testing.T) {
 	category queries { chan_a; chan_b; };
 };`
 
-	opts := OptionsBlock{}
-	cfg, _, _, err := ParseLogging([]byte(input), 0, "named.conf", opts, logger)
+	cfg, _, _, err := ParseLogging([]byte(input), 0, "named.conf", logger)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -122,8 +98,7 @@ func TestParseLogging_SyntaxError(t *testing.T) {
 	/* missing closing brace for channel and logging */
 `
 
-	opts := OptionsBlock{}
-	_, _, _, err := ParseLogging([]byte(input), 0, "named.conf", opts, zap.NewNop())
+	_, _, _, err := ParseLogging([]byte(input), 0, "named.conf", zap.NewNop())
 	if err == nil {
 		t.Fatal("expected error for unbalanced braces, got nil")
 	}
@@ -150,8 +125,7 @@ func TestParseLogging_UnknownChannelParam(t *testing.T) {
 	category queries { queries_log; };
 };`
 
-	opts := OptionsBlock{}
-	cfg, _, _, err := ParseLogging([]byte(input), 0, "named.conf", opts, logger)
+	cfg, _, _, err := ParseLogging([]byte(input), 0, "named.conf", logger)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -177,8 +151,7 @@ func TestParseLogging_PrintTimeLocal(t *testing.T) {
 	category queries { queries_log; };
 };`
 
-	opts := OptionsBlock{}
-	cfg, _, _, err := ParseLogging([]byte(input), 0, "named.conf", opts, zap.NewNop())
+	cfg, _, _, err := ParseLogging([]byte(input), 0, "named.conf", zap.NewNop())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -205,8 +178,7 @@ func TestParseLogging_NonQueriesCategory(t *testing.T) {
 	category default { default_syslog; };
 };`
 
-	opts := OptionsBlock{}
-	cfg, _, _, err := ParseLogging([]byte(input), 0, "named.conf", opts, logger)
+	cfg, _, _, err := ParseLogging([]byte(input), 0, "named.conf", logger)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -226,7 +198,6 @@ func TestParseLogging_DisableMatrix(t *testing.T) {
 	tests := []struct {
 		name          string
 		input         string // full named.conf fragment containing the logging block
-		opts          OptionsBlock
 		wantEnabled   bool
 		wantWarning   bool   // whether a warning log entry should be emitted
 		warnSubstring string // optional: substring that must appear in warning
@@ -393,7 +364,7 @@ func TestParseLogging_DisableMatrix(t *testing.T) {
 			var buf bytes.Buffer
 			logger := newTestLogger(&buf)
 
-			cfg, _, _, err := ParseLogging([]byte(tc.input), 0, "named.conf", tc.opts, logger)
+			cfg, _, _, err := ParseLogging([]byte(tc.input), 0, "named.conf", logger)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -412,6 +383,65 @@ func TestParseLogging_DisableMatrix(t *testing.T) {
 				if !strings.Contains(logOutput, tc.warnSubstring) {
 					t.Errorf("warning should contain %q, got log: %s", tc.warnSubstring, logOutput)
 				}
+			}
+		})
+	}
+}
+
+// logging{} applies from any file, as in BIND (issue #104). A relative path uses
+// options.directory wherever options{} is declared.
+func TestLoadNamedConf_LoggingBlock(t *testing.T) {
+	logTo := func(file string) string {
+		return `logging { channel q { file "` + file + `"; }; category queries { q; }; };` + "\n"
+	}
+	const (
+		options = `options { directory "/data"; };` + "\n"
+		include = `include "inc";` + "\n"
+		off     = "logging { category queries { null; }; };\n"
+	)
+	for _, tc := range []struct {
+		name  string
+		files map[string]string
+		want  string // path, "" when disabled
+		warn  string // "ignored -> effective", "" for none
+	}{
+		{"root file", map[string]string{"named.conf": logTo("/l/q")}, "/l/q", ""},
+		{"included file", map[string]string{"named.conf": include, "inc": logTo("/l/q")}, "/l/q", ""},
+		{"nested include", map[string]string{"named.conf": include, "inc": `include "inc2";`, "inc2": logTo("/l/q")}, "/l/q", ""},
+		{"relative after options", map[string]string{"named.conf": options + include, "inc": logTo("q")}, "/data/q", ""},
+		{"relative before options", map[string]string{"named.conf": include + options, "inc": logTo("q")}, "/data/q", ""},
+		{"relative without options", map[string]string{"named.conf": logTo("./logs/")}, "./logs/", ""},
+		{"included block after root block", map[string]string{"named.conf": logTo("/l/root") + include, "inc": logTo("/l/inc")}, "/l/inc", "named.conf:1 -> inc:1"},
+		{"root block after included block", map[string]string{"named.conf": include + logTo("/l/root"), "inc": logTo("/l/inc")}, "/l/root", "inc:1 -> named.conf:2"},
+		{"last block turns logging off", map[string]string{"named.conf": logTo("/l/root") + include, "inc": off}, "", "named.conf:1 -> inc:1"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			for name, content := range tc.files {
+				writeFile(t, filepath.Join(dir, name), content)
+			}
+			core, logs := observer.New(zap.WarnLevel)
+			cfg, err := LoadNamedConf(filepath.Join(dir, "named.conf"), zap.New(core))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := ""
+			if cfg.QueryLog != nil {
+				got = cfg.QueryLog.FilePath
+			}
+			if got != tc.want {
+				t.Errorf("query log path = %q, want %q", got, tc.want)
+			}
+			if tc.want == "" && cfg.QueryLogDisabledReason == "" {
+				t.Error("want a reason for disabled query logging")
+			}
+			warn := ""
+			for _, e := range logs.FilterMessageSnippet("duplicate logging block").All() {
+				c := e.ContextMap()
+				warn += c["ignored"].(string) + " -> " + c["effective"].(string)
+			}
+			if warn = strings.ReplaceAll(warn, dir+"/", ""); warn != tc.warn {
+				t.Errorf("warning %q, want %q", warn, tc.warn)
 			}
 		})
 	}

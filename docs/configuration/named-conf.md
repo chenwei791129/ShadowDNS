@@ -10,7 +10,7 @@ ShadowDNS reads BIND `named.conf` directly and handles each construct at one of 
 |------|---------------------|---------------------------|
 | **Silent** (DEBUG / no log) | Consumes and ignores the construct without operator-visible noise | Unrecognized non-access-control, non-control-plane directives at top level or view scope (`masters`, `dnssec-enable`, …); access-control directives inside a `zone` block (skipped, still not enforced); query logging disabled via a built-in channel (`default_syslog`, `null`, …) |
 | **INFO** | Skips and logs once at INFO — informational, usually no action required | Recursion-family directives (`recursion`, `forwarders`, `dnssec-validation`); a zone whose `type` is not `master`, including the synonym `primary` (dropped, `file` never opened; change `primary` to `master` to serve the zone) |
-| **WARN** | Logs a WARN and continues loading — review recommended | Access-control directives at **top level or view scope** (`allow-query`, `allow-recursion`, `allow-transfer`, `allow-update`, `allow-notify`, `blackhole`) with a "does not enforce" message; control-plane / security directives ShadowDNS does not implement (`controls`, `key`, `server`, `statistics-channels`, `trusted-keys`, `managed-keys`, `trust-anchors`) with a "has no effect" message; an undefined or cyclic reference in an `acl` that no view uses; an `acl` defined with a reserved built-in name (`any`/`none`/`localhost`/`localnets`, ignored — references resolve to the built-in); a directive that is a one-edit misspelling of a structural keyword (`view`, `zone`, `options`, …), skipped with a suggested correction; a duplicate `acl` / `options` / top-level-zone name (last wins); an unsupported `listen-on` token; `qps-scale` and a view-scope `rate-limit`; a non-last `any` view |
+| **WARN** | Logs a WARN and continues loading — review recommended | Access-control directives at **top level or view scope** (`allow-query`, `allow-recursion`, `allow-transfer`, `allow-update`, `allow-notify`, `blackhole`) with a "does not enforce" message; control-plane / security directives ShadowDNS does not implement (`controls`, `key`, `server`, `statistics-channels`, `trusted-keys`, `managed-keys`, `trust-anchors`) with a "has no effect" message; an undefined or cyclic reference in an `acl` that no view uses; an `acl` defined with a reserved built-in name (`any`/`none`/`localhost`/`localnets`, ignored — references resolve to the built-in); a directive that is a one-edit misspelling of a structural keyword (`view`, `zone`, `options`, …), skipped with a suggested correction; a duplicate `acl` / `options` / `logging` / top-level-zone name (last wins); an unsupported `listen-on` token; `qps-scale` and a view-scope `rate-limit`; a non-last `any` view |
 | **fail-closed (fatal)** | Aborts startup with an error, citing the file and line when known | Genuine syntax errors (unbalanced brace, missing `;`, unterminated block); a malformed `geoip asnum` value (no leading `AS<number>`); a `geoip country` code that is not a 2-letter ISO 3166-1 code; `geoip-directory` unset while a view uses `geoip` rules; a view that uses an undefined or cyclic `acl`; mixing `view` blocks with top-level zones; anything other than an IP or CIDR in options-scope `allow-transfer` or `exempt-clients`; an `include` cycle; a root zone without an SOA record |
 
 In `options`, ShadowDNS logs unrecognized directives at WARN (`unknown option in options block`) and skips them. These include `forwarders`, `dnssec-validation`, `dnssec-enable` and `allow-query`. The Silent and INFO tiers above apply at top level or view scope. If there are multiple `options` blocks, the last replaces all earlier blocks without merging them.
@@ -160,7 +160,7 @@ The `directory "/etc/bind"` here is Debian-idiomatic (authoritative zone files a
 
 A top-level zone body follows the **exact same rules** as a zone inside a view: only `type master` is supported, and a relative `file` path keeps the same resolution semantics used during parsing.
 
-ShadowDNS resolves relative zone `file` paths against `options.directory` after loading all files, so declaration order does not matter. Relative paths in `logging{}` use `options.directory` only if `options` comes first.
+ShadowDNS resolves relative `file` paths in zones and `logging{}` against `options.directory` after loading all files, so declaration order does not matter. Without a `directory`, zone paths are relative to the file that declares the zone, and the query log path is relative to the working directory of the process.
 
 ### How the `_default` view is synthesized
 
@@ -223,7 +223,7 @@ ShadowDNS parses the standard `logging{}` block (`channel` settings `file`, `sev
 - Rotation is delegated to logrotate + SIGUSR1; BIND's built-in `versions`/`size` parameters are warned about and ignored.
 - SIGUSR1 reopens the query log file along with `--log-file`.
 - A SIGHUP reload re-applies `logging{}` changes: modifications to the path and `print-*` options take effect without a restart.
-- Only `logging{}` in the root `named.conf` takes effect. In an included file, the block must still be valid, but it is not applied and no warning says so.
+- `logging{}` may be in the root `named.conf` or in any included file. Each subsequent block replaces the previous one, and ShadowDNS logs a WARN with both locations. BIND refuses to start with multiple blocks.
 
 ### When query logging is active
 
@@ -283,7 +283,7 @@ include "named.conf.options";
 include "named.conf.local";
 ```
 
-`named.conf.options` holds the global `options` block. Keep `logging` in `named.conf` itself, because it is ignored in included files:
+`named.conf.options` holds the global `options` block, and `logging` if you use it:
 
 ```text
 // named.conf.options

@@ -83,8 +83,9 @@ options {
 //     if present they are ignored with a startup warning. Use logrotate with
 //     a postrotate hook that sends SIGUSR1 to reopen the file instead.
 //   - SIGHUP applies logging{} changes.
-//   - Move this block to the root named.conf to enable it. ShadowDNS
-//     does not apply logging{} from included files, and gives no warning.
+//   - This block turns query logging on. Remove it to turn logging off.
+//   - Use only one logging{} block. If there are several, the last one read
+//     takes effect, and ShadowDNS logs a WARN.
 //   - Keep the log path under /var/log/shadowdns/ when running under the
 //     bundled systemd unit (ProtectSystem=strict only whitelists that
 //     directory), or extend ReadWritePaths= via a systemd override.

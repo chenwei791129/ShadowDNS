@@ -703,10 +703,12 @@ mmdb 檔在每次 SIGHUP reload 都會重新開啟（見 [GeoIP 資料庫說明]
 
    ```bash
    dpkg-deb -x shadowdns_<new-version>_amd64.deb /tmp/shadowdns-new
-   /tmp/shadowdns-new/usr/bin/shadowdns --dry-run \
+   sudo -u shadowdns /tmp/shadowdns-new/usr/bin/shadowdns --dry-run \
        --named-conf /etc/shadowdns/named.conf \
        --config     /etc/shadowdns/shadowdns.yaml
    ```
+
+   請以服務使用者執行（即 unit 中的 `User=`）。Dry-run 會開啟 query log，不存在時會建立；若檔案由 root 擁有，服務可能無法啟動。從 v0.28.0 或更早版本升級後，引入檔案中的 `logging{}` 會開始生效，升級前請先檢查該設定與磁碟空間。
 
    `--dry-run` 語意見 [docs/benchmark.md](benchmark.md)。任何 parse error、不支援的 flag、schema 不相容都在這一步暴露。**dry-run 失敗就停止升級**——因為尚未安裝任何東西，不需要回滾，直接調查相容性問題。
 

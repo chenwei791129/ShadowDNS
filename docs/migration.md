@@ -706,10 +706,12 @@ Prerequisite: **at least 2 production instances deployed**. A single-instance de
 
    ```bash
    dpkg-deb -x shadowdns_<new-version>_amd64.deb /tmp/shadowdns-new
-   /tmp/shadowdns-new/usr/bin/shadowdns --dry-run \
+   sudo -u shadowdns /tmp/shadowdns-new/usr/bin/shadowdns --dry-run \
        --named-conf /etc/shadowdns/named.conf \
        --config     /etc/shadowdns/shadowdns.yaml
    ```
+
+   Run it as the service user (`User=` in the unit). A dry run opens the query log and creates it if needed, and a log file owned by root can stop the service from starting. After upgrading from v0.28.0 or earlier, `logging{}` in included files takes effect; check it, and the free disk space, before you upgrade.
 
    For `--dry-run` semantics see [docs/benchmark.md](benchmark.md). Any parse error, unsupported flag, or schema incompatibility surfaces at this step. **If the dry run fails, stop the upgrade** — nothing has been installed yet, so no rollback is needed; just investigate the compatibility issue.
 
