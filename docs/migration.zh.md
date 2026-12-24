@@ -22,7 +22,7 @@ ShadowDNS 直接讀取既有的 BIND `named.conf` —— 不需轉換格式、�
 
 ### 載入時被容忍或忽略的構造
 
-ShadowDNS 把遇到的每個構造分類到四個層級之一 —— **silent**、**INFO**、**WARN**、**fail-closed（fatal）**。BIND 設定中會帶有 ShadowDNS 不處理的指令（recursion 設定、DNSSEC 選項、`type slave` / `type forward` zone、`key` / `controls` / `acl` 區塊、view 範圍的存取控制）。ShadowDNS 不會因此拒絕啟動，而是**容忍**這些構造：不支援的 zone type 與 recursion 家族指令被丟棄並記 INFO，view／zone 範圍的存取控制指令被丟棄並記 WARN，其餘多數未識別的區塊則被靜默消化。只有真正的語法錯誤與少數結構衝突（格式錯誤的 `geoip asnum`、view 區塊與頂層 zone 混用、view 用 `geoip` 規則但未設 `geoip-directory`）才會 fatal。
+ShadowDNS 把遇到的每個構造分類到四個層級之一 —— **silent**、**INFO**、**WARN**、**fail-closed（fatal）**。BIND 設定中會帶有 ShadowDNS 不處理的指令（recursion 設定、DNSSEC 選項、`type slave` / `type forward` zone、`key` / `controls` 區塊、view 範圍的存取控制）。ShadowDNS 不會因此拒絕啟動，而是**容忍**這些構造：不支援的 zone type 與 recursion 家族指令被丟棄並記 INFO，view／zone 範圍的存取控制指令被丟棄並記 WARN，其餘多數未識別的區塊則被靜默消化。只有真正的語法錯誤與少數結構衝突（格式錯誤的 `geoip asnum`、view 區塊與頂層 zone 混用、view 用 `geoip` 規則但未設 `geoip-directory`、view 使用未定義或成環的 `acl`）才會 fatal。
 
 完整的逐層分類與逐指令摘要見 [named.conf 相容性](configuration/named-conf.md#分層容忍契約)頁。對你的生產設定跑 `--dry-run`，即可看到 ShadowDNS 究竟跳過哪些指令、各記在哪個層級（見下方 Phase 0）。
 
@@ -45,7 +45,7 @@ ShadowDNS 的存取控制模型與 BIND 有一個切換前必須內化的差異�
 - **全域 `options` 中的 `allow-transfer { ... };` 是 ShadowDNS 會執行的 AXFR ACL。** 只有清單中的來源 IP 能取得 AXFR，其餘一律收到 REFUSED。空清單則拒絕所有傳送。清單只接受 IP 位址與 CIDR；`none`、`any` 與 ACL 名稱會讓啟動失敗。適用前提的 slave IP 清單、Phase 2 的 AXFR 檢查與疑難排解 FAQ 都以此為前提。
 - **view 與 zone 範圍的 `allow-query` / `allow-recursion` / `allow-transfer` 不會被強制。** 這類指令在載入時會被丟棄 —— view 範圍的會記 WARN 並附「does not enforce」訊息，zone 範圍的則靜默跳過。兩者對 ACL 都無作用：ShadowDNS 完全不以 client ACL 限制**查詢**應答，只要 client 經 `match-clients` 命中某 view，該 view 的 zone 就會被服務。若你的 BIND 部署靠 view 範圍的 `allow-query` 對特定 client 隱藏 zone，請改用 `match-clients` 複製該邊界（讓該 client 落在不含那些 zone 的 view），而非期待 `allow-query` 被遵守。
 
-view 選擇採 fail-closed 原則：無法評估的 `match-clients` 元素（未知 token、未定義 `acl`）即使位於排除條件內，也不會放寬存取。只含這類元素的 view 不服務任何 client。見 [Fail-closed doctrine](configuration/named-conf.md#fail-closed-doctrine)。
+View 的選擇方式與 BIND 相同：view 使用未定義或成環的 `acl` 時，啟動會失敗。見 [Fail-closed doctrine](configuration/named-conf.md#fail-closed-doctrine)。
 
 ---
 
