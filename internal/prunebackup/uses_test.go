@@ -12,6 +12,7 @@ func TestIndexFileUses_RelativeIncludeThroughSymlink(t *testing.T) {
 	dir := t.TempDir()
 	for name, content := range map[string]string{
 		"a/main": "$INCLUDE leaf\n", "a/leaf": "", "b/leaf": "",
+		"a/again": "$INCLUDE twice foo\n$INCLUDE twice bar\n", "a/twice": "$INCLUDE below\n", "a/below": "",
 	} {
 		path := filepath.Join(dir, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -39,14 +40,17 @@ func TestIndexFileUses_RelativeIncludeThroughSymlink(t *testing.T) {
 	uses, err := IndexFileUses([]ZoneFile{
 		{Path: filepath.Join(dir, "a/main"), Backup: true},
 		{Path: filepath.Join(dir, "b/main")},
+		{Path: filepath.Join(dir, "a/again"), Backup: true},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for name, want := range map[string]fileUse{
-		"a/main": {zones: 2, nonBackup: true},
-		"a/leaf": {zones: 1},
-		"b/leaf": {zones: 1, nonBackup: true},
+		"a/main":  {zones: 2, nonBackup: true},
+		"a/leaf":  {zones: 1},
+		"b/leaf":  {zones: 1, nonBackup: true},
+		"a/twice": {zones: 2},
+		"a/below": {zones: 2},
 	} {
 		if got := uses[resolvePath(filepath.Join(dir, name))]; got != want {
 			t.Errorf("%s: got %+v, want %+v", name, got, want)

@@ -694,7 +694,7 @@ func (s *Server) handleBackupQuery(
 	// spoofed-victim flood across alias domains that share the wildcard. RRL is
 	// a DoS mitigation, not per-zone QoS, so cross-alias aggregation is correct.
 	if st.CollapseFlags[match.RootZone] {
-		rrs, nodata, withheld := alias.ResolveCNAMEFallbackCollapse(qnameOrig, qtype, match.MatchedZone, backupOriginalCase, rootZone, rewriteRDATALabels)
+		rrs, nodata, withheld := alias.ResolveCNAMEFallbackCollapse(qnameOrig, qtype, match.MatchedZone, backupOriginalCase, backupZone, rootZone, rewriteRDATALabels)
 		if !nodata && len(rrs) == 0 && len(withheld) == 0 {
 			// Only the wildcard resolver's answer is wildcard-synthesized (the
 			// CNAME-fallback above is a real chain, keyed on the query name).
@@ -710,7 +710,7 @@ func (s *Server) handleBackupQuery(
 			return
 		}
 	} else {
-		if records, withheld := alias.ResolveCNAMEFallback(qnameOrig, qtype, match.MatchedZone, backupOriginalCase, rootZone, rewriteRDATALabels); answered(records, false, withheld) {
+		if records, withheld := alias.ResolveCNAMEFallback(qnameOrig, qtype, match.MatchedZone, backupOriginalCase, backupZone, rootZone, rewriteRDATALabels); answered(records, false, withheld) {
 			return
 		}
 

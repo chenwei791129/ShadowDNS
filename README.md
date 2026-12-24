@@ -58,7 +58,7 @@ Response sent to client
 
 **Alias Resolver**: At query time, the resolver performs a longest-suffix match against the alias map (built from the `aliases` section of `shadowdns.yaml` at startup). A backup zone entry is a thin pointer — the resolver strips the backup suffix, replaces it with the root suffix, and hands the rewritten name to the zone lookup. The original backup name is retained so the rewrite stage can restore it.
 
-**Zone Lookup**: Zone data is stored as `map[viewName]map[zoneName]*Zone`. Each `Zone` holds a `map[ownerName][]dns.RR`. All structures are read-only after startup; no locking is required on the read path. When an exact match returns no records, the server falls back to wildcard matching: it strips one DNS label at a time from the query name and probes for a `*.<parent>` entry in the map, stopping at the zone origin or at a parent name that has records of its own. Backup override records (TXT, MX, SRV from a backup zone's own file, if provided) are stored separately and replace the root's record set when the query matches their name and type exactly.
+**Zone Lookup**: Zone data is stored as `map[viewName]map[zoneName]*Zone`. Each `Zone` holds a `map[ownerName][]dns.RR`. All structures are read-only after startup; no locking is required on the read path. When an exact match returns no records, the server falls back to wildcard matching: it strips one DNS label at a time from the query name and probes for a `*.<parent>` entry in the map, stopping at the zone origin or at a parent name that has records of its own. ShadowDNS stores backup overrides separately. TXT, MX and SRV overrides replace the root's record set for the same name and type. A backup CNAME replaces all root records at its name, but only for non-wildcard names with a label starting with `_`.
 
 **In-Bailiwick Rewrite**: The rewrite rule is intentionally conservative. Owner names are always rewritten (they are always in-bailiwick by definition). RDATA names are rewritten only when they point into the root zone — ensuring that the rewritten name will also resolve correctly through the same alias mechanism. A/AAAA records carry IP addresses and are never rewritten. TXT RDATA is opaque and is never rewritten, even if it contains a string that matches the root domain name.
 
@@ -240,7 +240,7 @@ Use an exact version tag or digest in production. See the [Installation guide](d
 
 `prune-backup` compares each `(view, backup-zone)` pair declared in
 `named.conf` against its root counterpart from the same view. Non-overridable
-record types (everything except `TXT`/`MX`/`SRV`) are flagged; for
+records (all except `TXT`, `MX`, `SRV` and `CNAME` at non-wildcard names with a label starting with `_`) are flagged; for
 overridable types, an entire RRSet is flagged only when the root would give the
 same answer for the backup zone (ignoring TTL and order). `SOA` and the apex `NS` RRSet are
 always retained so the zone file stays RFC 1035 valid. Files shared with other zones
@@ -285,7 +285,7 @@ ephemeral_api:
 - A backup domain may appear at most once across all roots (after normalization).
 - A backup domain cannot equal its root (self-alias is rejected).
 - Domains not listed here are treated as independent root zones and are loaded in full.
-- Backup zones can supply TXT, MX or SRV overrides in their own zone files. ShadowDNS discards A, AAAA, CNAME, NS and SOA records in these files because it always inherits them from the root. One INFO line per zone summarizes the discarded records.
+- Backup zones can supply TXT, MX or SRV overrides in their own zone files, and CNAMEs at non-wildcard names with a label starting with `_`. ShadowDNS discards all other records in these files because it always inherits them from the root. One INFO line per zone summarizes the discarded records.
 
 `ephemeral_api` fields:
 - `listen` (required) — `host:port` the API server binds to.

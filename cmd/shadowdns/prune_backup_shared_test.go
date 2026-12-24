@@ -131,6 +131,43 @@ func TestRunPruneBackup_SharedFiles(t *testing.T) {
 			want: shared, warn: true,
 		},
 		{
+			// Below _domainkey the CNAME is an override; at the top it is not.
+			name:      "CNAME shared with a zone that reads it below an underscore origin",
+			namedConf: view("a", "example.com=root", "example.net=backup", "example.org=backup-2"),
+			files: map[string]string{
+				"root":     head,
+				"backup":   head + "$INCLUDE shared\n",
+				"backup-2": head + "$ORIGIN _domainkey\n$INCLUDE shared\n",
+			},
+			content: "sel IN CNAME key.example.org.\n",
+			want:    "sel IN CNAME key.example.org.\n", warn: true,
+		},
+		{
+			name:      "CNAME shared with a zone that has an underscore name",
+			namedConf: view("a", "example.com=root", "example.net=backup", "_domainkey.example.org=backup-2"),
+			files:     map[string]string{"root": head, "backup": withShared, "backup-2": withShared},
+			content:   "sel IN CNAME key.example.org.\n",
+			want:      "sel IN CNAME key.example.org.\n", warn: true,
+		},
+		{
+			name:      "CNAME read twice by one zone, once below an underscore origin",
+			namedConf: viewA,
+			files:     map[string]string{"root": head, "backup": head + "$INCLUDE shared\n$INCLUDE shared _domainkey\n"},
+			content:   "sel IN CNAME key.example.org.\n",
+			want:      "sel IN CNAME key.example.org.\n", warn: true,
+		},
+		{
+			// The root matches the first reading only.
+			name:      "file read twice by one zone below different origins",
+			namedConf: viewA,
+			files: map[string]string{
+				"root":   head + "txt.foo IN TXT same\nsel._domainkey.foo IN CNAME key.example.org.\n",
+				"backup": head + "$INCLUDE shared foo\n$INCLUDE shared bar\n",
+			},
+			content: "txt IN TXT same\nsel._domainkey IN CNAME key.example.org.\n",
+			want:    "txt IN TXT same\nsel._domainkey IN CNAME key.example.org.\n", warn: true,
+		},
+		{
 			// The server sees one TXT RRSet spread over both files, because the
 			// include has an origin. It must not be deleted from "backup" only.
 			name:      "record set continues in a shared file with its own origin",
@@ -167,7 +204,7 @@ func TestRunPruneBackup_SharedFiles(t *testing.T) {
 				t.Fatal(err)
 			}
 			namedConf := write("named.conf", `options { directory "`+dir+`"; };`+"\n"+tc.namedConf)
-			config := write("shadowdns.yaml", "aliases:\n  example.com:\n    members: [example.net, example.org]\n")
+			config := write("shadowdns.yaml", "aliases:\n  example.com:\n    members: [example.net, example.org, _domainkey.example.org]\n")
 
 			core, logs := observer.New(zapcore.WarnLevel)
 			if err := runPruneBackup(io.Discard, namedConf, config, true, zap.New(core)); err != nil {
@@ -239,6 +276,12 @@ func TestRunPruneBackup_ComparesRewrittenTargets(t *testing.T) {
 		{"third-party host", "", "sub IN MX 10 mail.example.org.", "sub IN MX 10 mail.example.org.", false},
 		{"embedded root name", "", "sub IN MX 10 example.com.mail.example.org.", "sub IN MX 10 example.com.mail.example.org.", false},
 		{"embedded root name, rewritten", "    rewrite_rdata_labels: true\n", "sub IN MX 10 example.com.mail.example.org.", "sub IN MX 10 example.com.mail.example.org.", true},
+		{"CNAME of a _name with its own target", "", "_v IN CNAME root.example.org.", "_v IN CNAME backup.example.org.", true},
+		{"CNAME of a _name missing in the root", "", "", "_v IN CNAME backup.example.org.", true},
+		{"CNAME of a _name inherited from the root", "", "_v IN CNAME same.example.org.", "_v IN CNAME same.example.org.", false},
+		{"CNAME into the backup zone", "", "_a IN CNAME www.example.net.\nwww IN TXT token", "_a IN CNAME www.example.net.", true},
+		{"CNAME leading to another override", "", "_a IN CNAME _b", "_a IN CNAME _b\n_b IN CNAME backup.example.org.", true},
+		{"CNAME of an ordinary name", "", "v IN CNAME root.example.org.", "v IN CNAME backup.example.org.", false},
 		{"TXT is never rewritten", "", "sub IN TXT mail.example.com.", "sub IN TXT mail.example.com.", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

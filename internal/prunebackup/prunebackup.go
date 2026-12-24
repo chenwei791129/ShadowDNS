@@ -51,7 +51,7 @@ type Plan struct {
 // rootFile may be empty to signal root-less mode: PlanPair skips loading any
 // root zone and drives every (owner, rtype) RRSet through classifyWithoutRoot.
 // In root-less mode, non-overridable types still plan for deletion, but
-// overridable types (TXT/MX/SRV) are unconditionally retained because
+// overridable records are unconditionally retained because
 // byte-equality against root cannot be evaluated. Use this when the caller
 // has no root zone for this view (a topology-driven choice, not a config
 // error). The caller is responsible for emitting the user-facing INFO log
@@ -61,7 +61,7 @@ type Plan struct {
 //
 // uses tells which files other zones read as well. Records in a file that a
 // non-backup zone reads are kept. In a file shared only by backup zones, records
-// of types no backup zone serves are still deleted, but TXT/MX/SRV and
+// of types no backup zone serves are still deleted, but overridable ones and
 // NS are kept: they were judged by this pair's root and origin only.
 func PlanPair(
 	backupFile, rootFile string,
@@ -166,11 +166,13 @@ func PlanPair(
 		// Another zone that reads the file may have a different root to compare
 		// with, or be the one whose apex the NS records belong to. An overridable
 		// RRSet replaces the root's as a whole, so it is kept in all of its files.
-		keepRRSet := (overridableTypes[k.Rtype] && generated[k.Rtype]) || (overridableTypes[k.Rtype] || k.Rtype == dns.TypeNS) && slices.ContainsFunc(srrs, func(s sourcedRR) bool {
+		canOverride := overridable(k.Owner, k.Rtype)
+		keepRRSet := (canOverride && generated[k.Rtype]) || (canOverride || k.Rtype == dns.TypeNS) && slices.ContainsFunc(srrs, func(s sourcedRR) bool {
 			return usesByPath[s.File].zones > 1
 		})
 		for _, s := range srrs {
-			if keepRRSet || usesByPath[s.File].nonBackup {
+			use := usesByPath[s.File]
+			if keepRRSet || use.nonBackup || (use.underscore && k.Rtype == dns.TypeCNAME) {
 				kept[s.File] = true
 				continue
 			}
