@@ -10,7 +10,7 @@ ShadowDNS 直接讀取 BIND 的 `named.conf`，分四個層級處理各項設定
 |------|------------------|------------|
 | **Silent**（DEBUG／不記錄） | 消化並忽略該構造，不產生操作者可見的雜訊 | 頂層或 view 範圍內未識別的非存取控制、非控制平面指令（`masters`、`dnssec-enable`……）；`zone` 區塊內的存取控制指令（跳過，仍不強制）；經由內建 channel（`default_syslog`、`null`……）停用 query logging |
 | **INFO** | 跳過並記錄一筆 INFO —— 純資訊性，通常無需動作 | recursion 家族指令（`recursion`、`forwarders`、`dnssec-validation`）；`type` 非 `master` 的 zone，包括同義的 `primary`（被丟棄，`file` 永不開啟；若要服務該 zone，請將 `primary` 改為 `master`） |
-| **WARN** | 記錄 WARN 並繼續載入 —— 建議檢視 | **top level 或 view 範圍**的存取控制指令（`allow-query`、`allow-recursion`、`allow-transfer`、`allow-update`、`allow-notify`、`blackhole`），附「does not enforce」訊息；ShadowDNS 未實作的控制平面／安全指令（`controls`、`key`、`server`、`statistics-channels`、`trusted-keys`、`managed-keys`、`trust-anchors`），附「has no effect」訊息；沒有任何 view 使用的 `acl` 含有未定義或成環的參照；以保留內建名（`any`／`none`／`localhost`／`localnets`）定義的 `acl`（忽略 —— 參照解析為內建）；與結構性關鍵字（`view`、`zone`、`options`、…）僅差一個編輯距離的指令（視為打字錯誤，跳過並附建議更正）；重複的 `acl` / `options` / 頂層 zone 名稱（最後一筆為準）；不支援的 `listen-on` token；`qps-scale` 與 view 範圍的 `rate-limit`；非最後一個的 `any` view |
+| **WARN** | 記錄 WARN 並繼續載入 —— 建議檢視 | **top level 或 view 範圍**的存取控制指令（`allow-query`、`allow-recursion`、`allow-transfer`、`allow-update`、`allow-notify`、`blackhole`），附「does not enforce」訊息；ShadowDNS 未實作的控制平面／安全指令（`controls`、`key`、`server`、`statistics-channels`、`trusted-keys`、`managed-keys`、`trust-anchors`），附「has no effect」訊息；沒有任何 view 使用的 `acl` 含有未定義或成環的參照；以保留內建名（`any`／`none`／`localhost`／`localnets`）定義的 `acl`（忽略 —— 參照解析為內建）；與結構性關鍵字（`view`、`zone`、`options`、…）僅差一個編輯距離的指令（視為打字錯誤，跳過並附建議更正）；重複的 `acl` / `options` / `logging` / 頂層 zone 名稱（最後一筆為準）；不支援的 `listen-on` token；`qps-scale` 與 view 範圍的 `rate-limit`；非最後一個的 `any` view |
 | **fail-closed（fatal）** | 中止啟動並回報錯誤，可得知位置時會指出檔案與行號 | 真正的語法錯誤（括號不對稱、缺終止 `;`、未封閉區塊）；格式錯誤的 `geoip asnum`（無前綴 `AS<數字>`）；非 2 字母 ISO 3166-1 的 `geoip country` 碼；view 使用 `geoip` 規則但未設 `geoip-directory`；view 使用未定義或成環的 `acl`；view 區塊與頂層 zone 混用；options 範圍的 `allow-transfer` 或 `exempt-clients` 含有 IP、CIDR 以外的內容；`include` 循環；root zone 沒有 SOA 記錄 |
 
 在 `options` 區塊內，ShadowDNS 遇到不認得的指令會記錄 WARN（`unknown option in options block`）後略過，包括 `forwarders`、`dnssec-validation`、`dnssec-enable` 與 `allow-query`。上表的 Silent 與 INFO 層級適用於頂層或 view 內的指令。若有多個 `options` 區塊，只採用最後一個，不會合併。
@@ -160,7 +160,7 @@ zone "example.net" {
 
 頂層 zone 的 zone-body 規則與 view 內 zone **完全相同**：僅支援 `type master`，且相對 `file` 路徑沿用解析期的語意。
 
-ShadowDNS 載入所有檔案後，才依 `options.directory` 解析 zone 的相對 `file` 路徑，因此宣告順序不影響結果。`logging{}` 中的相對路徑則只有在 `options` 寫在前面時才會使用 `options.directory`。
+ShadowDNS 載入所有檔案後，才依 `options.directory` 解析 zone 與 `logging{}` 中的相對 `file` 路徑，因此宣告順序不影響結果。未設定 `directory` 時，zone 路徑以宣告該 zone 的檔案所在目錄為基準，query log 路徑則以程序的工作目錄為基準。
 
 ### `_default` view 如何合成
 
@@ -223,7 +223,7 @@ ShadowDNS 解析標準的 `logging{}` 區塊（`channel` 的 `file`、`severity`
 - 輪替交由 logrotate + SIGUSR1 處理；BIND 內建的 `versions`/`size` 參數會被警告並忽略。
 - SIGUSR1 會連同 `--log-file` 一起重開 query log 檔。
 - SIGHUP reload 會重新套用 `logging{}` 變更：路徑與 `print-*` 選項的修改不需重啟即可生效。
-- 只有根 `named.conf` 中的 `logging{}` 會生效。寫在引入檔案中的區塊仍須符合語法，但不會套用，也不會有警告。
+- `logging{}` 可以寫在根 `named.conf` 或任何引入的檔案中。每多讀到一個區塊，ShadowDNS 就會用它取代前一個，並以 WARN 列出兩者的位置。BIND 遇到多個區塊則不會啟動。
 
 ### 何時啟用 query logging
 
@@ -283,7 +283,7 @@ include "named.conf.options";
 include "named.conf.local";
 ```
 
-`named.conf.options` 放全域的 `options` 區塊。`logging` 寫在 include 檔案中會被忽略，請留在 `named.conf`：
+`named.conf.options` 放全域的 `options` 區塊；若使用 `logging`，也放在這裡：
 
 ```text
 // named.conf.options

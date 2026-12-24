@@ -62,6 +62,8 @@ type Config struct {
 	// is nil and QueryLogDisabledReason is empty, no logging{} block was found.
 	QueryLogDisabledReason string
 
+	loggingSource string // "file:line" of the logging{} block in effect
+
 	// topLevelZones accumulates zones declared outside any view block during
 	// loadFile, in declaration order across all included files. It is a
 	// load-time scratch field only: after loadFile completes, LoadNamedConf
@@ -298,6 +300,12 @@ func LoadNamedConf(path string, logger *zap.Logger) (*Config, error) {
 	// any in a file included after the zones) has been applied. All zones —
 	// in-view and the folded top-level ones — live under cfg.Views at this point.
 	cfg.resolveZoneFilePaths()
+
+	// The same goes for the query log, which stays relative to the working
+	// directory without one, as in BIND.
+	if ql := cfg.QueryLog; ql != nil && cfg.Options.Directory != "" && !filepath.IsAbs(ql.FilePath) {
+		ql.FilePath = filepath.Join(cfg.Options.Directory, ql.FilePath)
+	}
 
 	// Warn when a non-last view uses `any` (subsequent views would be unreachable).
 	warnShadowedViews(cfg.Views, logger)
@@ -537,20 +545,23 @@ func loadFile(path string, cfg *Config, logger *zap.Logger, activeIncludes map[s
 			// logging { ... }; — parse and extract query log configuration.
 			// Re-derive the byte offset of the "logging" keyword start.
 			logOffset := lx.pos - len("logging")
-			qlCfg, endOff, disabledReason, lErr := ParseLogging(data, logOffset, path, cfg.Options, logger)
+			qlCfg, endOff, disabledReason, lErr := ParseLogging(data, logOffset, path, logger)
 			if lErr != nil {
 				return lErr
 			}
-			if cfg.Path == path {
-				// Only apply logging config from the root named.conf.
-				cfg.QueryLog = qlCfg
-				// Propagate the disabled reason so that --dry-run can report WHY
-				// query logging is disabled even when no QueryLog config is set.
-				cfg.QueryLogDisabledReason = disabledReason
+			// BIND refuses a second logging{} block. The last one wins here, as
+			// for options{} and acl: a file from before included blocks were
+			// honored may still hold a copy.
+			source := fmt.Sprintf("%s:%d", path, tok.line)
+			if cfg.loggingSource != "" {
+				logger.Sugar().Warnw("duplicate logging block; the last one takes effect",
+					"ignored", cfg.loggingSource, "effective", source)
 			}
-			// logging{} in included files is parsed (for syntax checking and
-			// lexer advancement) but its config AND disabled reason are
-			// intentionally discarded — only the root named.conf is honored.
+			cfg.loggingSource = source
+			cfg.QueryLog = qlCfg
+			// Propagate the disabled reason so that --dry-run can report WHY
+			// query logging is disabled even when no QueryLog config is set.
+			cfg.QueryLogDisabledReason = disabledReason
 			// Advance the outer lexer past the logging block using the offset
 			// returned by ParseLogging (same pattern as ParseOptions).
 			lx.pos = endOff
