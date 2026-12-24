@@ -4,25 +4,22 @@ ShadowDNS 直接讀取既有的 BIND `named.conf`，不需要轉換格式。本�
 
 ## 分層容忍契約
 
-ShadowDNS 是 BIND `named.conf` 的 **drop-in** 讀取器：只要設定語法合法就能載入，並以四個層級之一回應每個構造，讓行為可預測、不必靠試誤摸索。其指導原則是 **fail-closed** —— 無法評估存取規則時，ShadowDNS 會[從嚴處理](#fail-closed-doctrine)。
+ShadowDNS 直接讀取 BIND 的 `named.conf`，分四個層級處理各項設定。選擇 view 時採 **fail-closed** 原則：若[無法評估某個 view 的存取規則](#fail-closed-doctrine)，ShadowDNS 就會拒絕啟動。
 
 | 層級 | ShadowDNS 的處理 | 代表性構造 |
 |------|------------------|------------|
 | **Silent**（DEBUG／不記錄） | 消化並忽略該構造，不產生操作者可見的雜訊 | 頂層或 view 範圍內未識別的非存取控制、非控制平面指令（`masters`、`dnssec-enable`……）；`zone` 區塊內的存取控制指令（跳過，仍不強制）；經由內建 channel（`default_syslog`、`null`……）停用 query logging |
 | **INFO** | 跳過並記錄一筆 INFO —— 純資訊性，通常無需動作 | recursion 家族指令（`recursion`、`forwarders`、`dnssec-validation`）；`type` 非 `master` 的 zone，包括同義的 `primary`（被丟棄，`file` 永不開啟；若要服務該 zone，請將 `primary` 改為 `master`） |
-| **WARN** | 跳過／丟棄並記錄 WARN —— 建議檢視 | **top level 或 view 範圍**的存取控制指令（`allow-query`、`allow-recursion`、`allow-transfer`、`allow-update`、`allow-notify`、`blackhole`），附「does not enforce」訊息；ShadowDNS 未實作的控制平面／安全指令（`controls`、`key`、`server`、`statistics-channels`、`trusted-keys`、`managed-keys`、`trust-anchors`），附「has no effect」訊息；未知的 `match-clients` token（fail-closed）；未定義或成環的 `acl` 參照（fail-closed）；以保留內建名（`any`／`none`／`localhost`／`localnets`）定義的 `acl`（忽略 —— 參照解析為內建）；與結構性關鍵字（`view`、`zone`、`options`、…）僅差一個編輯距離的指令（視為打字錯誤，跳過並附建議更正）；重複的 `acl` / `options` / 頂層 zone 名稱（最後一筆為準）；不支援的 `listen-on` token；`qps-scale` 與 view 範圍的 `rate-limit`；非最後一個的 `any` view |
-| **fail-closed（fatal）** | 中止啟動並回報錯誤，可得知位置時會指出檔案與行號 | 真正的語法錯誤（括號不對稱、缺終止 `;`、未封閉區塊）；格式錯誤的 `geoip asnum`（無前綴 `AS<數字>`）；非 2 字母 ISO 3166-1 的 `geoip country` 碼；view 使用 `geoip` 規則但未設 `geoip-directory`；view 區塊與頂層 zone 混用；options 範圍的 `allow-transfer` 或 `exempt-clients` 含有 IP、CIDR 以外的內容；`include` 循環；root zone 沒有 SOA 記錄 |
+| **WARN** | 記錄 WARN 並繼續載入 —— 建議檢視 | **top level 或 view 範圍**的存取控制指令（`allow-query`、`allow-recursion`、`allow-transfer`、`allow-update`、`allow-notify`、`blackhole`），附「does not enforce」訊息；ShadowDNS 未實作的控制平面／安全指令（`controls`、`key`、`server`、`statistics-channels`、`trusted-keys`、`managed-keys`、`trust-anchors`），附「has no effect」訊息；沒有任何 view 使用的 `acl` 含有未定義或成環的參照；以保留內建名（`any`／`none`／`localhost`／`localnets`）定義的 `acl`（忽略 —— 參照解析為內建）；與結構性關鍵字（`view`、`zone`、`options`、…）僅差一個編輯距離的指令（視為打字錯誤，跳過並附建議更正）；重複的 `acl` / `options` / 頂層 zone 名稱（最後一筆為準）；不支援的 `listen-on` token；`qps-scale` 與 view 範圍的 `rate-limit`；非最後一個的 `any` view |
+| **fail-closed（fatal）** | 中止啟動並回報錯誤，可得知位置時會指出檔案與行號 | 真正的語法錯誤（括號不對稱、缺終止 `;`、未封閉區塊）；格式錯誤的 `geoip asnum`（無前綴 `AS<數字>`）；非 2 字母 ISO 3166-1 的 `geoip country` 碼；view 使用 `geoip` 規則但未設 `geoip-directory`；view 使用未定義或成環的 `acl`；view 區塊與頂層 zone 混用；options 範圍的 `allow-transfer` 或 `exempt-clients` 含有 IP、CIDR 以外的內容；`include` 循環；root zone 沒有 SOA 記錄 |
 
 在 `options` 區塊內，ShadowDNS 遇到不認得的指令會記錄 WARN（`unknown option in options block`）後略過，包括 `forwarders`、`dnssec-validation`、`dnssec-enable` 與 `allow-query`。上表的 Silent 與 INFO 層級適用於頂層或 view 內的指令。若有多個 `options` 區塊，只採用最後一個，不會合併。
 
 ### Fail-closed doctrine
 
-當 `match-clients` 清單或 `acl` body 中出現未知名稱、未定義的 ACL 或參照成環時，ShadowDNS 會記錄 WARN，並依清單的用途處理該元素：
+略過 client 比對規則，可能改變誰能看到某個 view。因此與 BIND 相同，若 view 使用了未定義的 ACL，或使用了直接或間接參照自己的 ACL，啟動與 `--dry-run` 都會失敗，錯誤訊息會指出該 ACL 的名稱，以及參照它的 view 或 ACL 從哪個檔案的第幾行開始。`match-clients` 中拼錯的字（例如 `anny`）會被當成 ACL 名稱，結果相同。若在 SIGHUP 時發生，則繼續使用執行中的設定。
 
-- **用來放行 client 的清單**：該元素若為正向，永不命中；若為否定（例如 `!undefined-acl`），則拒絕所有比對到該位置的 client，以免後續的 `any` 放行原本要排除的 client。先前已命中的規則仍然有效。
-- **用來排除 client 的清單**，例如被否定的 ACL 或巢狀群組：處理方式相反。該元素若為正向，一律命中；若為否定，永不命中。若 `acl "blocked"` 含有一個有效位址和一個拼錯的名稱，在修正該名稱之前，`! blocked; any;` 不會放行任何 client。
-
-否定一個宣告為空的 ACL 或群組時，也會記錄 WARN 並依相同規則處理。完全由無法評估的元素組成的 view 不服務任何 client。
+沒有任何 view 使用的 ACL 不會影響存取，因此其中的失效參照只會記錄 WARN。
 
 ShadowDNS **唯一會強制**的存取控制指令是 **options 範圍的 `allow-transfer`**，它就是 AXFR ACL（scope 區分見[從 BIND 遷移](../migration.md#存取控制模型差異)）。view 或 zone 範圍的 `allow-*` 指令落在上述 WARN 層，不會被強制。
 
@@ -79,7 +76,7 @@ view "<name>" {
 | 巢狀群組 | `{ 192.0.2.0/24; 198.51.100.0/24; }` | 群組自身的有序清單 |
 | 否定 | `! 192.0.2.0/24` | 反轉：命中的 client 會被**拒絕** |
 | `any` | `any` | 所有 client（catch-all） |
-| `none` | `none` | 不命中任何 client |
+| `none` | `none` | 命中並拒絕所有 client，等同 `! any`；同一清單中後續的元素不會再比對 |
 | `localhost` | `localhost` | 伺服器自身的位址 |
 | `localnets` | `localnets` | 伺服器各介面所屬的網段 |
 
@@ -117,8 +114,9 @@ view "external" {
 
 - `acl` body 使用與 `match-clients` **相同的元素文法** —— 包含 `geoip` 規則、`!` 否定、巢狀群組、內建 ACL，以及對其他具名 ACL 的參照。
 - 參照會解析為被參照 acl 的清單並遞迴評估；前綴 `!` 會否定整個參照。
-- **未定義的參照採 fail-closed**：記錄 WARN，而且只會縮小存取範圍，在排除條件內也一樣。見 [Fail-closed doctrine](#fail-closed-doctrine)。
-- 參照**環**（`a` → `b` → `a`）會被斷開並記 WARN。
+- ACL 可以定義在使用處之後，或定義在另一個引入的檔案中。
+- view 使用到**未定義**的參照或參照**環**（`a` → `b` → `a`）時，啟動會失敗。見 [Fail-closed doctrine](#fail-closed-doctrine)。
+- 排除空的 ACL 或群組（`! { };`）不會排除任何 client。
 - **重名**的 `acl` 以**最後一筆**定義為準並記 WARN。
 
 !!! note "`localhost` / `localnets` 於載入時解析"

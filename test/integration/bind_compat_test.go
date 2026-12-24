@@ -2,8 +2,8 @@
 // a stock Debian/BIND named.conf — viewless, with default-zones, top-level
 // acl/key/controls blocks, and a root `type hint` zone — must load without a
 // fatal error, drop the constructs ShadowDNS does not serve, and answer
-// authoritatively for the zones it does serve. A separate case pins the
-// fail-closed contract for an unevaluable match-clients rule.
+// authoritatively for the zones it does serve. Separate cases cover
+// view selection.
 //
 // All fixture domains are localhost/RFC 2606; all IPs are loopback or RFC 5737.
 package integration_test
@@ -34,12 +34,9 @@ func TestBindCompat_ViewlessDefaultZonesLoadAndServe(t *testing.T) {
 	assertHasA(t, resp, "localhost", "127.0.0.1")
 }
 
-// TestBindCompat_NamedAclMatchClientsFailClosed verifies that a view whose only
-// match-clients rule is a named-acl reference (dropped by the tolerant parser)
-// serves nothing: with no rule left to match and no later `any` view, the
-// loopback client matches no view and receives REFUSED rather than being served
-// the view's zone. This is the fail-closed safety doctrine end to end.
-func TestBindCompat_NamedAclMatchClientsFailClosed(t *testing.T) {
+// TestBindCompat_NoneServesNoClient verifies end to end that a client matching no
+// view is refused.
+func TestBindCompat_NoneServesNoClient(t *testing.T) {
 	dir := t.TempDir()
 
 	zonePath := filepath.Join(dir, "example.com.fwd")
@@ -47,15 +44,13 @@ func TestBindCompat_NamedAclMatchClientsFailClosed(t *testing.T) {
 		t.Fatalf("write zone: %v", err)
 	}
 
-	// "internal-net" is a named-acl reference ShadowDNS cannot evaluate; it is
-	// dropped, leaving the view with an empty rule set (fail-closed).
 	namedConf := `options {
     listen-on { any; };
     recursion no;
 };
 
 view "internal" {
-    match-clients { internal-net; };
+    match-clients { none; };
     zone "example.com" {
         type master;
         file "` + zonePath + `";
@@ -74,10 +69,10 @@ view "internal" {
 
 	resp := queryUDP(t, udpAddr(srv), "example.com", dns.TypeA)
 	if resp.Rcode != dns.RcodeRefused {
-		t.Errorf("expected REFUSED (fail-closed: dropped rule serves no client), got %s", dns.RcodeToString[resp.Rcode])
+		t.Errorf("expected REFUSED, got %s", dns.RcodeToString[resp.Rcode])
 	}
 	if len(resp.Answer) != 0 {
-		t.Errorf("a fail-closed view must serve no records, got: %v", resp.Answer)
+		t.Errorf("a view without clients must serve no records, got: %v", resp.Answer)
 	}
 }
 
@@ -105,7 +100,7 @@ func serveACLFixture(t *testing.T, namedConf string, zones map[string]string) (*
 
 // TestBindCompat_AclBasedViewSelection drives the full ACL grammar end to end:
 // a defined acl referenced by name, `!` negation, a nested `{ ... }` group, the
-// built-in `localhost`, and an undefined reference that stays fail-closed. The
+// built-in `localhost`, and a view closed with `none`. The
 // test client is always loopback (127.0.0.1), so each fixture distinguishes the
 // winning view by the A record it serves for example.com (RFC 5737 addresses);
 // match-clients use loopback (127.0.0.0/8 — the actual client) to land in or out
@@ -209,16 +204,12 @@ view "other" {
 		assertHasA(t, resp, "example.com", "192.0.2.70")
 	})
 
-	t.Run("undefined reference is fail-closed and evaluation falls through", func(t *testing.T) {
-		// "broken" references an undefined acl (dropped fail-closed → empty
-		// match-clients → never matches); the loopback client falls through to
-		// "ok", which matches via the defined acl. 192.0.2.100 (not the broken
-		// view's 192.0.2.90) proves the dropped reference never served.
+	t.Run("a view that accepts nobody falls through to the next", func(t *testing.T) {
 		namedConf := `options { recursion no; };
 acl "loopback" { 127.0.0.0/8; };
-view "broken" {
-    match-clients { nosuchacl; };
-    zone "example.com" { type master; file "broken.fwd"; };
+view "closed" {
+    match-clients { none; any; };
+    zone "example.com" { type master; file "closed.fwd"; };
 };
 view "ok" {
     match-clients { loopback; };
@@ -226,7 +217,7 @@ view "ok" {
 };
 `
 		srv, teardown := serveACLFixture(t, namedConf, map[string]string{
-			"broken.fwd": "192.0.2.90",
+			"closed.fwd": "192.0.2.90",
 			"ok.fwd":     "192.0.2.100",
 		})
 		defer teardown()

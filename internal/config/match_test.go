@@ -159,7 +159,7 @@ func TestBuiltinACLsRecognized(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	want := []ElementKind{ElemNone, ElemLocalhost, ElemLocalnets}
+	want := []ElementKind{ElemAny, ElemLocalhost, ElemLocalnets} // none is `! any`
 	if len(rules) != len(want) {
 		t.Fatalf("expected %d elements, got %d", len(want), len(rules))
 	}
@@ -172,14 +172,13 @@ func TestBuiltinACLsRecognized(t *testing.T) {
 
 // TestBuiltinACLsRecognizedWhenQuoted verifies that the reserved built-in names
 // are recognized even when quoted ("any"), rather than being treated as
-// named-acl references (which would resolve to nothing and silently close an
-// intended-open view).
+// named-acl references, which would fail to load as undefined.
 func TestBuiltinACLsRecognizedWhenQuoted(t *testing.T) {
 	rules, err := ParseMatchClients([]byte(`"any"; "none"; "localhost"; "localnets";`), "test.conf", 1)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	want := []ElementKind{ElemAny, ElemNone, ElemLocalhost, ElemLocalnets}
+	want := []ElementKind{ElemAny, ElemAny, ElemLocalhost, ElemLocalnets} // none is `! any`
 	if len(rules) != len(want) {
 		t.Fatalf("expected %d elements, got %d: %+v", len(want), len(rules), rules)
 	}
@@ -273,7 +272,7 @@ func TestNegatedAndNestedElementsParsed(t *testing.T) {
 // TestNamedReferenceParsedAsRef verifies the spec scenario "Named reference
 // resolves to its acl element list" at the parse layer: a bare word that is no
 // recognized keyword/address parses as an ElemRef carrying the name (resolution
-// happens later, at build time). It is NOT dropped at parse time.
+// happens later, after all files load).
 func TestNamedReferenceParsedAsRef(t *testing.T) {
 	rules, err := ParseMatchClients([]byte("internal-net;"), "rules.conf", 7)
 	if err != nil {

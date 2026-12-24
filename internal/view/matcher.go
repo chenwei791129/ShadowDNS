@@ -81,14 +81,11 @@ func (m *Matcher) listAccepts(elems []config.Element, srcIP, geoIP netip.Addr, d
 // elementFires reports whether an element's predicate matches the client,
 // ignoring negation (the caller applies negation). Country/ASN predicates read
 // geoIP; all net-based predicates read srcIP. A reference or nested group fires
-// when its own list accepts the client (evaluated recursively). A dropped
-// reference (nil Sub) never fires (fail-closed).
+// when its own list accepts the client (evaluated recursively).
 func (m *Matcher) elementFires(el config.Element, srcIP, geoIP netip.Addr, depth int) bool {
 	switch el.Kind {
 	case config.ElemAny:
 		return true
-	case config.ElemNone:
-		return false
 	case config.ElemLocalhost:
 		return anyPrefixContains(m.LocalhostNets, srcIP)
 	case config.ElemLocalnets:
@@ -96,11 +93,6 @@ func (m *Matcher) elementFires(el config.Element, srcIP, geoIP netip.Addr, depth
 	case config.ElemLeaf:
 		return m.leafMatches(el.Leaf, srcIP, geoIP)
 	case config.ElemRef, config.ElemGroup:
-		if el.Sub == nil {
-			// An undefined/cyclic reference (dropped by the loader) or an empty
-			// group never matches.
-			return false
-		}
 		return m.listAccepts(el.Sub, srcIP, geoIP, depth+1)
 	default:
 		return false

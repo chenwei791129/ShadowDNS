@@ -114,68 +114,15 @@ func TestMatcher_NoMatchReturnsEmptyString(t *testing.T) {
 	}
 }
 
-// --- fail-closed for dropped (unevaluable) match-clients rules ----------------
-//
-// When the config-loader drops a match-clients rule it cannot evaluate (a
-// named-acl reference, `!` negation, or nested group), that rule never reaches
-// the matcher: the view's Rules slice simply omits it. A view whose entire
-// match-clients set was dropped therefore arrives here with empty Rules. These
-// tests pin the fail-closed contract: an empty/reduced rule set can only narrow,
-// never widen, the clients a view serves — a dropped rule is never promoted to
-// `any`.
-
-// droppedOnlyView models a view whose only match-clients rule was dropped: its
-// Rules slice is empty.
-func droppedOnlyView(name string) NamedRuleSet {
-	return NamedRuleSet{Name: name, Rules: nil}
-}
-
-// Scenario "View with only a dropped rule matches no client": the view is not
-// selected and evaluation proceeds to subsequent views.
-func TestMatcher_DroppedOnlyViewMatchesNoClient(t *testing.T) {
-	m := &Matcher{
-		Views: []NamedRuleSet{
-			droppedOnlyView("internal"),     // match-clients { internal-net; } — dropped
-			ipView("other", "198.51.100.7"), // a later view that does match
-		},
-	}
-	got := m.Resolve(netip.MustParseAddr("198.51.100.7"), netip.MustParseAddr("198.51.100.7"))
-	if got != "other" {
-		t.Errorf("expected evaluation to fall through the dropped-rule view to 'other', got %q", got)
-	}
-}
-
-// Scenario "Dropped rule does not widen a view with other rules": a view with a
-// surviving CIDR rule (the dropped rule absent) is not selected for a client
-// outside the CIDR.
-func TestMatcher_DroppedRuleDoesNotWidenView(t *testing.T) {
-	// match-clients { internal-net; 192.0.2.0/24; } → internal-net dropped, only
-	// the CIDR survives.
-	m := &Matcher{
-		Views: []NamedRuleSet{
-			cidrView("internal", "192.0.2.0/24"),
-		},
-	}
-	// Source IP is outside the surviving CIDR; the dropped rule must not match.
-	got := m.Resolve(netip.MustParseAddr("198.51.100.7"), netip.MustParseAddr("198.51.100.7"))
-	if got != "" {
-		t.Errorf("dropped rule must never match; expected no-view result, got %q", got)
-	}
-}
-
-// Scenario "Dropped rule is never treated as a catch-all": with no later `any`
-// view, a client matching no other view gets the explicit no-view result ("",
-// which the caller turns into REFUSED), not the dropped-rule view.
-func TestMatcher_DroppedRuleNeverCatchAll(t *testing.T) {
-	m := &Matcher{
-		Views: []NamedRuleSet{
-			droppedOnlyView("internal"),
-			ipView("other", "192.0.2.1"),
-		},
-	}
-	got := m.Resolve(netip.MustParseAddr("203.0.113.9"), netip.MustParseAddr("203.0.113.9"))
-	if got != "" {
-		t.Errorf("a dropped rule must never act as a catch-all; expected no-view result, got %q", got)
+// An empty match-clients list accepts nobody, and evaluation goes on to the next
+// view.
+func TestMatcher_EmptyListMatchesNoClient(t *testing.T) {
+	m := &Matcher{Views: []NamedRuleSet{{Name: "empty"}, ipView("other", "192.0.2.1")}}
+	for ip, want := range map[string]string{"192.0.2.1": "other", "203.0.113.9": ""} {
+		addr := netip.MustParseAddr(ip)
+		if got := m.Resolve(addr, addr); got != want {
+			t.Errorf("%s: got %q, want %q", ip, got, want)
+		}
 	}
 }
 
@@ -631,37 +578,7 @@ func TestMatcher_NestedGroupRecursion(t *testing.T) {
 	}
 }
 
-// TestMatcher_UndefinedReferenceNeverMatches pins the spec scenario "Undefined
-// reference never matches": a reference the loader dropped (nil Sub) never fires
-// and is never treated as a catch-all.
-func TestMatcher_UndefinedReferenceNeverMatches(t *testing.T) {
-	m := &Matcher{
-		Views: []NamedRuleSet{
-			// match-clients { nosuchacl; } where nosuchacl was undefined → Sub nil.
-			{Name: "internal", Rules: []config.Element{{Kind: config.ElemRef, RefName: "nosuchacl", Sub: nil}}},
-			ipView("other", "192.0.2.1"),
-		},
-	}
-	// No view accepts 203.0.113.9; the dropped reference must not act as catch-all.
-	if got := m.Resolve(netip.MustParseAddr("203.0.113.9"), netip.MustParseAddr("203.0.113.9")); got != "" {
-		t.Errorf("a dropped reference must never match or act as catch-all; got %q", got)
-	}
-}
-
 // --- built-in ACLs ------------------------------------------------
-
-// TestMatcher_BuiltinNoneNeverMatches verifies `none` never fires.
-func TestMatcher_BuiltinNoneNeverMatches(t *testing.T) {
-	m := &Matcher{
-		Views: []NamedRuleSet{
-			{Name: "v", Rules: []config.Element{{Kind: config.ElemNone}}},
-			anyView("fallback"),
-		},
-	}
-	if got := m.Resolve(netip.MustParseAddr("192.0.2.1"), netip.MustParseAddr("192.0.2.1")); got != "fallback" {
-		t.Errorf("expected fallback (none never matches), got %q", got)
-	}
-}
 
 // TestMatcher_BuiltinLocalhostMatchesServerAddress pins the spec scenario
 // "Built-in localhost matches the server's own address": a localhost element
