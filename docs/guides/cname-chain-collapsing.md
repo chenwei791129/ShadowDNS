@@ -73,7 +73,7 @@ The chain scope is a single zone: a target pointing at any other zone — even o
 For queries against a backup member, the collapsed answer carries the backup-namespace owner (the on-wire query name), and RDATA name fields still receive the group's existing rewrite rules:
 
 - Terminal records get the in-bailiwick / `rewrite_rdata_labels` RDATA rewrite, exactly as un-collapsed answers do.
-- A synthesized tail CNAME's target gets the same treatment a stored CNAME target gets today: the label-anywhere rewrite when the group sets `rewrite_rdata_labels: true` (templated CDN-style targets), the in-bailiwick suffix rule otherwise.
+- A synthesized tail CNAME's target gets the same treatment a stored CNAME target gets today: the label-anywhere rewrite when the group sets `rewrite_rdata_labels: true` (templated CDN-style targets), the in-bailiwick suffix rule otherwise. A target taken from the backup zone's own CNAME override is not rewritten.
 
 So with the example chain above, `www.example.net. A` answers `www.example.net. 60 IN A 192.0.2.10`.
 
@@ -81,7 +81,7 @@ So with the example chain above, `www.example.net. A` answers `www.example.net. 
 
 ## Edge cases
 
-- **Depth budget**: a chase consumes at most 8 CNAME records (the same limit as un-collapsed chain following). A longer chain — or a CNAME loop in the zone data — synthesizes a CNAME pointing at the first unresolved name, letting the client continue resolution. For a loop this can produce a self-referential record (owner = target); that is a documented artifact of a mis-configured zone, terminated by the client resolver's own chase limit.
+- **Depth budget**: a chase consumes at most 8 CNAME records (the same limit as un-collapsed chain following). A longer chain — or a CNAME loop in the zone data — synthesizes a CNAME pointing at the first unresolved name, letting the client continue resolution. For a loop this can produce a self-referential record (owner = target); that is a documented artifact of a mis-configured zone, terminated by the client resolver's own chase limit. A loop within a backup zone's own CNAME overrides ends in NODATA instead.
 - **Meta-qtypes** such as `ANY` follow the same rule and end in NODATA at the chain tail.
 - **Zone transfers are never collapsed**: AXFR carries the zone's stored records unchanged regardless of the flag, protected by the existing `allow-transfer` ACL.
 

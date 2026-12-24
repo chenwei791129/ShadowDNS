@@ -16,7 +16,7 @@ const (
 	RoleUnknown Role = iota
 	// RoleRoot is a normal zone with complete data.
 	RoleRoot
-	// RoleBackupOverride is a backup zone holding only TXT/MX/SRV overrides.
+	// RoleBackupOverride is a backup zone holding only overrides (dnsutil.Overridable).
 	RoleBackupOverride
 )
 

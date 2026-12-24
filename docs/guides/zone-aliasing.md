@@ -60,11 +60,11 @@ If an exact match returns no records, ShadowDNS removes one DNS label at a time 
 
 Unless [CNAME chain collapsing](cname-chain-collapsing.md) is on, a CNAME is followed only within the same zone, for at most 8 CNAME records. When the target is in another zone, the answer contains only the CNAME, even if ShadowDNS also serves that zone.
 
-ShadowDNS stores backup overrides (TXT, MX and SRV from the backup zone file) separately. An override replaces the root's entire record set for that name and type rather than merging with it. A wildcard override answers for the names it covers, like any other wildcard. A CNAME is followed to the root's records.
+ShadowDNS stores overrides from the backup zone file separately. TXT, MX and SRV overrides replace the root's entire record set for the same name and type, including at wildcard names. A backup CNAME is allowed only at a non-wildcard name with a label starting with `_`, such as `selector._domainkey`. It replaces all root records at that name in both queries and AXFR. When following a backup CNAME, ShadowDNS checks each in-zone target for another CNAME override before continuing in the root zone.
 
 ### In-Bailiwick Rewrite
 
-The rewrite rules are deliberately conservative:
+These rules apply to records inherited from the root zone; overrides are answered as written. They are deliberately conservative:
 
 | Target | Rewrite behavior |
 |------|----------|
@@ -91,7 +91,7 @@ A record type that carries a domain name in its RDATA but is **not** in the cove
 - NOTIFY target addresses come **only from A and AAAA records in the same zone**. A name server without one is skipped with a DEBUG log. Failed messages are retried after 1, 2 and 4 seconds, up to 10 seconds in total.
 
 !!! warning "Known AXFR limitations"
-    - If the root zone has a CNAME, backup overrides at that name appear in query answers but not in AXFR. A CNAME cannot coexist with other records at the same name. ShadowDNS logs one WARN per omitted name and type.
+    - If the root zone has a CNAME, TXT, MX and SRV overrides at that name appear in query answers but not in AXFR. A CNAME cannot coexist with other records at the same name. ShadowDNS logs one WARN per omitted name and type.
 
 ## Configuration Example
 

@@ -49,7 +49,7 @@ func HandleAXFR(w dnsutil.ResponseWriter, req *dns.Msg, z *zone.Zone, logger *za
 }
 
 // HandleAliasAXFR handles AXFR for a backup zone by streaming the root zone's
-// records with in-bailiwick rewrite applied, substituting TXT/MX/SRV override
+// records with in-bailiwick rewrite applied, substituting override
 // records from the backup zone where present.
 //
 // rewriteRDATALabels selects between in-bailiwick suffix-only and label-anywhere
@@ -149,6 +149,16 @@ func buildAliasRecords(rootZone, backupZone *zone.Zone, rootOrigin, backupOrigin
 	for _, owner := range owners {
 		// Translate root owner → backup owner for override lookup.
 		backupOwner := alias.RewriteName(owner, rootOrigin, backupOrigin)
+
+		// A CNAME override replaces everything the root has at this name.
+		if len(overrides) > 0 && dnsutil.Overridable(backupOwner, dns.TypeCNAME) {
+			k := overrideKey(backupOwner, dns.TypeCNAME)
+			if ov, ok := overrides[k]; ok {
+				result = append(result, ov...)
+				delete(overrides, k)
+				continue
+			}
+		}
 
 		// Collect per-qtype RRs from the store, then sort qtypes for determinism.
 		typeMap := make(map[uint16][]dns.RR)

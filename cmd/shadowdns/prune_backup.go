@@ -143,7 +143,7 @@ func runPruneBackup(out io.Writer, namedConfPath, configPath string, applyWrites
 				// is invoked with empty rootFile. Non-overridable types
 				// still delete; overridable types retain because
 				// byte-equality against root cannot be evaluated.
-				logger.Info("backup zone: root not declared in named.conf, running in root-less mode (TXT/MX/SRV retained without root comparison, other types planned for deletion)",
+				logger.Info("backup zone: root not declared in named.conf, running in root-less mode (TXT/MX/SRV and CNAME at _names retained without root comparison, other records planned for deletion)",
 					zap.String("view", v.Name),
 					zap.String("backup", backup),
 					zap.String("root", root),
@@ -173,7 +173,7 @@ func runPruneBackup(out io.Writer, namedConfPath, configPath string, applyWrites
 		for _, v := range cfg.Views {
 			for _, z := range v.Zones {
 				_, isBackup := aliases[z.Name+"."]
-				zoneFiles = append(zoneFiles, prunebackup.ZoneFile{Path: z.File, Backup: isBackup})
+				zoneFiles = append(zoneFiles, prunebackup.ZoneFile{Path: z.File, Origin: z.Name, Backup: isBackup})
 			}
 		}
 		if uses, err = prunebackup.IndexFileUses(zoneFiles); err != nil {
