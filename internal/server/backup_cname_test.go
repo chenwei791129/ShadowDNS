@@ -29,7 +29,7 @@ func TestBackupZone_UnderscoreCNAME(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return zone.Classify(z, aliases, zap.NewNop())
+		return zone.Classify(z, aliases, nil, zap.NewNop())
 	}
 	root := load("example.com.", `* IN A 192.0.2.9
 www IN A 192.0.2.1

@@ -50,23 +50,23 @@ func (h dropHistogram) MarshalLogObject(enc zapcore.ObjectEncoder) error {
 }
 
 // Classify assigns z.Role based on whether z.Origin appears as a backup in aliases.
-// For RoleBackupOverride, it also strips records a backup zone cannot override
-// (see dnsutil.Overridable) from z.Records and emits a DEBUG entry per discarded record plus one INFO
-// summary per zone (see filterBackupRecords).
+// For RoleBackupOverride, it also strips the records that are not overrides from
+// z.Records and emits a DEBUG entry per discarded record plus one INFO summary per
+// zone (see filterBackupRecords). In addition to dnsutil.Overridable, a non-nil
+// differs can retain an owner's address and CNAME records (see alias.DiffersFromRoot).
 //
 // Modifies z in place; returns z for chaining convenience.
-func Classify(z *Zone, aliases config.AliasMap, logger *zap.Logger) *Zone {
+func Classify(z *Zone, aliases config.AliasMap, differs func(owner string) bool, logger *zap.Logger) *Zone {
 	if _, isBackup := aliases[z.Origin]; isBackup {
 		z.Role = RoleBackupOverride
-		filterBackupRecords(z, logger)
+		filterBackupRecords(z, differs, logger)
 	} else {
 		z.Role = RoleRoot
 	}
 	return z
 }
 
-// filterBackupRecords removes records a backup zone cannot override from the
-// zone. SOA is always among the discarded types, so z.SOA is cleared
+// filterBackupRecords removes non-overrides, including the SOA, so it clears z.SOA
 // unconditionally.
 //
 // Every discarded record is logged at DEBUG level — including non-overridable
@@ -76,7 +76,7 @@ func Classify(z *Zone, aliases config.AliasMap, logger *zap.Logger) *Zone {
 // detail to DEBUG keeps INFO-level log volume bounded by zone count rather
 // than RR count, which is what protects production logs from the 7-view ×
 // 2854-CNAME blow-up that motivated this change.
-func filterBackupRecords(z *Zone, logger *zap.Logger) {
+func filterBackupRecords(z *Zone, differs func(owner string) bool, logger *zap.Logger) {
 	z.SOA = nil
 	canonOrigin := dnsutil.LookupKey(z.Origin)
 	dropped := dropHistogram{}
@@ -108,9 +108,17 @@ func filterBackupRecords(z *Zone, logger *zap.Logger) {
 		}
 	}
 
+	z.hasHosts = false
 	for owner, s := range z.Records {
+		// Decided once per owner, before any of its records are removed.
+		keepHosts := differs != nil && s.hasHost() && differs(owner)
+		keep := func(rrtype uint16) bool {
+			kept := dnsutil.Overridable(owner, rrtype) || keepHosts && dnsutil.IsHostType(rrtype)
+			z.hasHosts = z.hasHosts || kept && dnsutil.IsHostType(rrtype)
+			return kept
+		}
 		if s.single {
-			if dnsutil.Overridable(owner, s.qtype) {
+			if keep(s.qtype) {
 				continue
 			}
 			for _, rr := range s.rrs {
@@ -120,7 +128,7 @@ func filterBackupRecords(z *Zone, logger *zap.Logger) {
 			continue
 		}
 		for rrtype, rrs := range s.sub {
-			if dnsutil.Overridable(owner, rrtype) {
+			if keep(rrtype) {
 				continue
 			}
 			for _, rr := range rrs {

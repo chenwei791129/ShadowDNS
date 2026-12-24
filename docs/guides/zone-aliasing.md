@@ -64,7 +64,17 @@ ShadowDNS supports CNAME wildcard synthesis and rewrites the owner name in the r
 
 Unless [CNAME chain collapsing](cname-chain-collapsing.md) is on, a CNAME is followed only within the same zone, for at most 8 CNAME records. When the target is in another zone, the answer contains only the CNAME, even if ShadowDNS also serves that zone.
 
-ShadowDNS stores overrides from the backup zone file separately. TXT, MX and SRV overrides replace the root's entire record set for the same name and type, including at wildcard names. A backup CNAME is allowed only at a non-wildcard name with a label starting with `_`, such as `selector._domainkey`. It replaces all root records at that name in both queries and AXFR. When following a backup CNAME, ShadowDNS checks each in-zone target for another CNAME override before continuing in the root zone.
+ShadowDNS stores overrides from the backup zone file separately. TXT, MX and SRV overrides replace the root's entire record set for the same name and type, including at wildcard names.
+
+A, AAAA and CNAME records are overrides in two cases:
+
+- Both zone files have such records at the same name, including a wildcard name, and they differ. ShadowDNS compares them after rewriting the root's names, and ignores TTLs. The backup's records then replace the root's A, AAAA and CNAME records together: if the backup has only an A record, AAAA queries get NODATA even if the root has an AAAA record.
+- A CNAME is at a non-wildcard name with a label starting with `_`, such as `selector._domainkey`, whether or not the root has the name.
+
+A backup CNAME replaces all root records at its name, in both queries and AXFR. A CNAME chain uses all overrides at every name it reaches: if `www` is a CNAME to the apex, it follows the backup's own apex address.
+
+!!! warning "Change both files"
+    If you change an A, AAAA or CNAME record in the root zone file but not in the backup zone file, the records differ and the backup zone keeps its old value.
 
 ### In-Bailiwick Rewrite
 
@@ -95,7 +105,7 @@ A record type that carries a domain name in its RDATA but is **not** in the cove
 - NOTIFY target addresses come **only from A and AAAA records in the same zone**. A name server without one is skipped with a DEBUG log. Failed messages are retried after 1, 2 and 4 seconds, up to 10 seconds in total.
 
 !!! warning "Known AXFR limitations"
-    - If the root zone has a CNAME, TXT, MX and SRV overrides at that name appear in query answers but not in AXFR. A CNAME cannot coexist with other records at the same name. ShadowDNS logs one WARN per omitted name and type.
+    - If the backup zone inherits a CNAME from the root zone, TXT, MX and SRV overrides at that name appear in query answers but not in AXFR. A CNAME cannot coexist with other records at the same name. ShadowDNS logs one WARN per omitted name and type.
 
 ## Configuration Example
 

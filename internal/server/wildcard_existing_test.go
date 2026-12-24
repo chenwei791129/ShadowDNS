@@ -30,7 +30,7 @@ func TestWildcard_BlockedByExistingNames(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return zone.Classify(z, config.AliasMap{"example.net.": "example.com."}, zap.NewNop())
+		return zone.Classify(z, config.AliasMap{"example.net.": "example.com."}, nil, zap.NewNop())
 	}
 	root := load("example.com.", `* IN A 192.0.2.9
 host IN TXT "x"

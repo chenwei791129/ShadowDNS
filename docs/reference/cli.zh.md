@@ -54,17 +54,17 @@ shadowdns prune-backup \
 
 比對邏輯：
 
-- 備援 zone 可在任何名稱覆寫 `TXT`、`MX`、`SRV`。只有非 wildcard 名稱中含有以 `_` 開頭的 label 時，才能覆寫 `CNAME`。
+- 備援 zone 可在任何名稱覆寫 `TXT`、`MX`、`SRV`。非 wildcard 名稱中含有以 `_` 開頭的 label 時，也可覆寫 `CNAME`。若 root zone 在同一名稱也有 `A`、`AAAA` 或 `CNAME` 紀錄，但內容不同，備援 zone 的這類紀錄也屬於覆寫。
 - 對 `named.conf` 中宣告的每組 `(view, backup-zone)`，與同一 view 的 root 對應 zone 比對。
 - 若該 view 沒有宣告 root zone，仍會處理備援 zone：除了可覆寫類型、`SOA` 與 apex `NS`，其餘紀錄全部標記，並以一行 INFO 回報 `root-less mode`。
-- 不可覆寫的紀錄類型標記為冗餘，但下述共用檔案除外。
+- 不屬於覆寫的紀錄標記為冗餘，但下述共用檔案除外。
 - 可覆寫類型只有在整個 RRSet 與「root 的紀錄改寫成備援網域後的結果」一致（忽略 TTL 與順序）時才標記。例如 root 為 `example.com`、備援為 `example.net`，兩邊都寫 `MX 10 mail.example.com.` 時會保留，因為 root 的紀錄會以 `mail.example.net.` 回應。
 - `SOA` 與 apex `NS` RRSet 永遠保留，確保 zone file 維持 RFC 1035 有效。
 - 以空白開頭的紀錄沿用上一筆紀錄的 owner。若同一檔案內沒有上一筆，或寫出 owner 的那一行要刪除、但沿用它的紀錄要保留，指令會報錯並停止。請在該筆紀錄寫出 owner。
 - `--apply` 時每個改寫的檔案以原子方式替換，改寫前的副本保留在 `<path>.bak`。替換後的檔案會保留原檔的擁有者（uid/gid）與權限位元，因此非 root 的 daemon 在改寫後仍保有讀取權限。若備援路徑是 symlink，會回報錯誤拒絕處理，而非把它壓平成一般檔案。
-- `$GENERATE` 行一律保留，不進行比對；若備援 zone 或 root zone 中有這類指令會產生可覆寫類型的紀錄，備援 zone 中該類型的可覆寫紀錄也全部保留。備援 zone 的每一行 `$GENERATE` 會以一行 INFO 回報，供人工檢視。
-- 若 root zone 或獨立 zone 也讀取同一個檔案（例如透過 `$INCLUDE`），其中的紀錄都會保留。若有多個備援 zone 或 view 讀取同一個檔案，或同一個 zone 重複讀取，則保留其中的可覆寫類型與 `NS` 紀錄。因此保留冗餘紀錄的檔案，會各以一行 WARN 列出。
-- 目標位於備援 zone 內的 `CNAME` 覆寫會保留，因為 root zone 的相同紀錄追蹤結果不同。若有任何 zone 在含 `_` 開頭 label 的 origin 下讀取某個檔案，該檔案中的 `CNAME` 會全部保留。
+- `$GENERATE` 行一律保留，不進行比對；若備援 zone 或 root zone 中有這類指令會產生可覆寫類型的紀錄，備援 zone 中該類型的可覆寫紀錄也全部保留；此規則把 `A`、`AAAA`、`CNAME` 視為同一種可覆寫類型。備援 zone 的每一行 `$GENERATE` 會以一行 INFO 回報，供人工檢視。
+- 若 root zone 或獨立 zone 也讀取同一個檔案（例如透過 `$INCLUDE`），其中的紀錄都會保留。若有多個備援 zone 或 view 讀取同一個檔案，或同一個 zone 重複讀取，則保留其中的可覆寫類型，以及 `A`、`AAAA`、`CNAME` 與 `NS` 紀錄。因此保留冗餘紀錄的檔案，會各以一行 WARN 列出。
+- 若非 wildcard 名稱中有以 `_` 開頭的 label，則保留指向備援 zone 內的 `CNAME`。若有任何 zone 在含 `_` 開頭 label 的 origin 下讀取某個檔案，該檔案中的 `CNAME` 會全部保留。
 
 使用 `--apply` 前：
 

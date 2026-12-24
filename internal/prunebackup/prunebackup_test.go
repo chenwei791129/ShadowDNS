@@ -231,7 +231,7 @@ func keysOf(m map[string][]byte) []string {
 func TestPlanPair_OmittedOwner(t *testing.T) {
 	dir := t.TempDir()
 	const head = "$TTL 600\n@ IN SOA ns1 admin 1 2 3 4 5\n\tIN NS ns1\n"
-	rootFile := writeFile(t, dir, "root.fwd", head+"www IN A 192.0.2.1\n")
+	rootFile := writeFile(t, dir, "root.fwd", head+"www IN A 192.0.2.1\nwww IN AAAA 2001:db8::1\n")
 
 	plan, err := PlanPair(writeFile(t, dir, "ok.fwd", head+"www IN A 192.0.2.1\n    IN AAAA 2001:db8::1\n"),
 		rootFile, "v", "backup.example.", "example.com.", dir, nil, false, zap.NewNop())
@@ -246,9 +246,9 @@ func TestPlanPair_OmittedOwner(t *testing.T) {
 		t.Errorf("deletions = %v, want %s (the apex NS must be kept)", got, want)
 	}
 
-	_, err = PlanPair(writeFile(t, dir, "bad.fwd", head+"www IN A 192.0.2.1\n    IN TXT keep\n"),
+	_, err = PlanPair(writeFile(t, dir, "bad.fwd", head+"www IN A 192.0.2.1\nwww IN AAAA 2001:db8::1\n    IN TXT keep\n"),
 		rootFile, "v", "backup.example.", "example.com.", dir, nil, false, zap.NewNop())
-	if err == nil || !strings.Contains(err.Error(), "bad.fwd:5") {
-		t.Errorf("err = %v, want a refusal naming line 5", err)
+	if err == nil || !strings.Contains(err.Error(), "bad.fwd:6") {
+		t.Errorf("err = %v, want a refusal naming line 6", err)
 	}
 }

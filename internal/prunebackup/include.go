@@ -37,10 +37,15 @@ type sourcedRR struct {
 // server's runtime loader. baseDir is used as the fallback when
 // mainPath itself is relative. Include cycles abort with an error naming
 // the file chain.
+//
+// The RRs of a file included below several origins are listed for each of them, so
+// one line can occur several times. The per-file data lists each file once.
 func loadZoneTree(mainPath, origin, baseDir string, initialTTL uint32) ([]loadedFile, []sourcedRR, error) {
 	var files []loadedFile
 	var merged []sourcedRR
-	visited := map[string]bool{}
+	type fileAtOrigin struct{ path, origin string }
+	visited := map[fileAtOrigin]bool{}
+	listed := map[string]bool{}
 
 	var visit func(path, origin string, stack []string) error
 	visit = func(path, origin string, stack []string) error {
@@ -56,18 +61,22 @@ func loadZoneTree(mainPath, origin, baseDir string, initialTTL uint32) ([]loaded
 				return fmt.Errorf("prunebackup: $INCLUDE cycle detected: %v -> %s", stack, absPath)
 			}
 		}
-		if visited[absPath] {
+		key := fileAtOrigin{absPath, origin}
+		if visited[key] {
 			// Re-including the same file is legal in BIND but would yield
 			// duplicate RRs. Skip the repeat so the merged list stays set-like.
 			return nil
 		}
-		visited[absPath] = true
+		visited[key] = true
 
 		raw, lines, lexemes, err := lexFile(absPath, origin, initialTTL)
 		if err != nil {
 			return err
 		}
-		files = append(files, loadedFile{Path: absPath, Raw: raw, Lines: lines, Lexemes: lexemes})
+		if !listed[absPath] {
+			listed[absPath] = true
+			files = append(files, loadedFile{Path: absPath, Raw: raw, Lines: lines, Lexemes: lexemes})
+		}
 
 		parentDir := filepath.Dir(absPath)
 		for _, lx := range lexemes {

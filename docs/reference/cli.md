@@ -54,17 +54,17 @@ Compares backup zone files offline against the root zone of their alias and repo
 
 Comparison logic:
 
-- A backup zone can override `TXT`, `MX` and `SRV` at any name. It can override `CNAME` only at non-wildcard names with a label starting with `_`.
+- A backup zone can override `TXT`, `MX` and `SRV` at any name. It can override `CNAME` at non-wildcard names with a label starting with `_`. `A`, `AAAA` and `CNAME` records at a name are also overrides if the root zone has such records there and they differ.
 - For every `(view, backup-zone)` pair declared in `named.conf`, compares against the corresponding root zone in the same view.
 - If the view does not declare the root zone, the backup zone is still processed: every record except overridable types, `SOA` and the apex `NS` is flagged, and an INFO line reports `root-less mode`.
-- Non-overridable record types are flagged as redundant, except in shared files as described below.
+- Records that are not overrides are flagged as redundant, except in shared files as described below.
 - Overridable types are flagged only when the entire RRSet matches what the root would provide after rewriting names for the backup zone (ignoring TTL and ordering). With root `example.com` and backup `example.net`, `MX 10 mail.example.com.` in both zones is kept, because the root's record is answered as `mail.example.net.`.
 - The `SOA` and apex `NS` RRSets are always preserved, ensuring the zone file remains RFC 1035 valid.
 - A record that starts with whitespace takes the owner of the record above it. The command stops with an error when there is no such record in the same file, or when it would delete the line that names the owner but keep a record that depends on it. Write the owner out in that record.
 - With `--apply`, each rewritten file is replaced atomically, and the pre-rewrite copy is kept at `<path>.bak`. The replacement preserves the original file's owner (uid/gid) and permission bits, so a non-root daemon keeps read access after the rewrite. A backup path that is a symlink is refused with an error rather than being flattened into a regular file.
-- `$GENERATE` lines are kept without being compared. If one in the backup or root zone creates records of an overridable type, all overridable records of that type in the backup zone are kept too. An INFO line reports each `$GENERATE` line in a backup zone for manual review.
-- Records in a file that a root or standalone zone also reads, for example through `$INCLUDE`, are kept. In a file read by several backup zones or views, or more than once by one zone, overridable types and `NS` records are kept. A WARN names each such file that still contains redundant records.
-- A `CNAME` override whose target is in the backup zone is kept, because the root zone's copy would be followed differently. All `CNAME` records are kept in a file that any zone reads below an origin with a label that starts with `_`.
+- `$GENERATE` lines are kept without being compared. If one in the backup or root zone creates records of an overridable type, all overridable records of that type in the backup zone are kept too. For this rule, `A`, `AAAA` and `CNAME` count as one overridable type. An INFO line reports each `$GENERATE` line in a backup zone for manual review.
+- Records in a file that a root or standalone zone also reads, for example through `$INCLUDE`, are kept. In a file read by several backup zones or views, or more than once by one zone, overridable types, `A`, `AAAA`, `CNAME` and `NS` records are kept. A WARN names each such file that still contains redundant records.
+- At non-wildcard names with a label starting with `_`, `CNAME` records that point into the backup zone are kept. All `CNAME` records are kept in a file that any zone reads below an origin with a label that starts with `_`.
 
 Before using `--apply`:
 

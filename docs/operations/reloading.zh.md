@@ -44,7 +44,8 @@ ShadowDNS 會忽略 reload 期間收到的 SIGHUP，不會排入佇列。若在�
 variable 名稱與 YAML path，不會印出 environment-derived value。
 
 Zone 檔或其中以 `$INCLUDE` 引入的任何檔案有變更時，該 zone 會重新解析。
-`--reload-verify` 決定偵測變更的方式，見 [CLI 參考](../reference/cli.md)。
+`--reload-verify` 決定偵測變更的方式，見 [CLI 參考](../reference/cli.md)。Root zone
+變更時，ShadowDNS 也會重新解析它的所有備援 zone，將 A、AAAA 與 CNAME 紀錄與新的 root 紀錄比對。
 
 ## SIGHUP 不會更新什麼
 

@@ -54,7 +54,7 @@ func IndexFileUses(zones []ZoneFile) (FileUses, error) {
 		counted := map[include]bool{} // by resolved path and again
 		start := include{path: z.Path, underscore: dnsutil.Overridable(z.Origin, dns.TypeCNAME)}
 		seen := map[include]bool{start: true}
-		read := map[string]bool{z.Path: true}
+		read := map[string]bool{resolvePath(z.Path): true}
 		for queue := []include{start}; len(queue) > 0; {
 			f := queue[0]
 			queue = queue[1:]
@@ -76,8 +76,9 @@ func IndexFileUses(zones []ZoneFile) (FileUses, error) {
 			uses[key] = u
 			for _, t := range includes[f.path] {
 				t.underscore = t.underscore || f.underscore
-				t.again = f.again || read[t.path]
-				read[t.path] = true
+				target := resolvePath(t.path)
+				t.again = f.again || read[target]
+				read[target] = true
 				if !seen[t] {
 					seen[t] = true
 					queue = append(queue, t)
