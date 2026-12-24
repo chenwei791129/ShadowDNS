@@ -4,6 +4,8 @@ ShadowDNS can collapse in-zone CNAME chains in responses: instead of emitting ev
 
 Collapsing is a **per-alias-group opt-in** (`collapse_cname_chain` in `shadowdns.yaml`, default `false`). With the flag off, chain emission is byte-identical to BIND and to previous ShadowDNS versions, including record order and TTLs.
 
+One exception applies with the flag off too: when an in-zone chain ends at a name with no record of the queried type, or at a name that does not exist, the answer now carries the zone SOA in the authority section (TTL capped per RFC 2308). If the last target does not exist, the rcode is NXDOMAIN. The CNAME records themselves are kept as before.
+
 !!! note "Not apex CNAME Flattening"
     This feature collapses chains *in responses* for names that legally hold a CNAME. It does not let a CNAME coexist with SOA/NS at the zone apex (the ANAME / ALIAS / "CNAME flattening" feature offered by some hosted DNS providers). Apex flattening remains a separate, planned feature — see the [feature comparison table](../index.md#feature-comparison-with-bind).
 
