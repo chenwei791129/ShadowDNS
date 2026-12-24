@@ -45,7 +45,7 @@ func newPruneBackupCmd() *cobra.Command {
 		Long: `prune-backup scans backup zone files declared in named.conf, compares each
 against its aliased root zone, and either reports (dry-run, default) or
 removes (--apply) records that the running server would never serve from a
-backup zone or whose RRSet is byte-identical to the root zone.
+backup zone or whose RRSet gives the same answer as the root zone.
 
 Recommended workflow: run once without --apply to inspect candidates, then
 re-run with --apply. Dry-run performs the full parse for every pair and
@@ -117,8 +117,6 @@ func runPruneBackup(out io.Writer, namedConfPath, configPath string, applyWrites
 		return nil
 	}
 
-	baseDir := cfg.Options.Directory
-
 	// Per view, gather (backup, root) file pairs from named.conf + aliases.
 	type pair struct {
 		view       string
@@ -169,6 +167,20 @@ func runPruneBackup(out io.Writer, namedConfPath, configPath string, applyWrites
 		}
 	}
 
+	var uses prunebackup.FileUses
+	if len(pairs) > 0 {
+		var zoneFiles []prunebackup.ZoneFile
+		for _, v := range cfg.Views {
+			for _, z := range v.Zones {
+				_, isBackup := aliases[z.Name+"."]
+				zoneFiles = append(zoneFiles, prunebackup.ZoneFile{Path: z.File, Backup: isBackup})
+			}
+		}
+		if uses, err = prunebackup.IndexFileUses(zoneFiles); err != nil {
+			return err
+		}
+	}
+
 	// Deterministic outer-loop order; pair P's full output is emitted
 	// before pair P+1 starts, so this also fixes the cross-pair order.
 	sort.Slice(pairs, func(i, j int) bool {
@@ -179,14 +191,22 @@ func runPruneBackup(out io.Writer, namedConfPath, configPath string, applyWrites
 	})
 
 	anyDeletion := false
+	warned := map[string]bool{}
 	for _, p := range pairs {
 		plan, err := prunebackup.PlanPair(
 			p.backupFile, p.rootFile,
 			p.view, p.backupOrig, p.rootOrig,
-			baseDir, logger,
+			"", uses, shadowCfg.AliasFlags[p.backupOrig], logger, // LoadNamedConf has already applied options.directory
 		)
 		if err != nil {
 			return err
+		}
+
+		for _, f := range plan.KeptShared {
+			if !warned[f] {
+				warned[f] = true
+				logger.Warn("prune-backup: keeping redundant records in a file that other zones also read", zap.String("file", f))
+			}
 		}
 
 		if len(plan.Deletions) == 0 {

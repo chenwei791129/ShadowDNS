@@ -46,15 +46,8 @@ func applyFile(path string, newContent []byte, logger *zap.Logger) error {
 		logger = zap.NewNop()
 	}
 
-	// Refuse to rewrite through a symlink. os.Stat below follows symlinks, so
-	// without this non-following check the rename would flatten the link into a
-	// regular file and silently destroy the topology. Lstat inspects the link
-	// itself; an operator who genuinely wants to rewrite the target must point
-	// prune-backup at the resolved path.
-	if li, err := os.Lstat(path); err != nil {
-		return fmt.Errorf("prunebackup: lstat %q: %w", path, err)
-	} else if li.Mode()&os.ModeSymlink != 0 {
-		return fmt.Errorf("prunebackup: refusing to rewrite %q: path is a symlink", path)
+	if err := refuseSymlink(path); err != nil {
+		return err
 	}
 
 	// Capture the original file mode so the rewritten file inherits the
@@ -208,8 +201,27 @@ func fsyncDir(dir string) error {
 	return nil
 }
 
+var errSymlink = errors.New("path is a symlink")
+
+// refuseSymlink returns an error if path is a symlink. os.Stat follows symlinks,
+// so without this non-following check the rename in applyFile would flatten the
+// link into a regular file and silently destroy the topology. Lstat inspects the
+// link itself; an operator who genuinely wants to rewrite the target must point
+// prune-backup at the resolved path.
+func refuseSymlink(path string) error {
+	li, err := os.Lstat(path)
+	if err != nil {
+		return fmt.Errorf("prunebackup: lstat %q: %w", path, err)
+	}
+	if li.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("prunebackup: refusing to rewrite %q: %w", path, errSymlink)
+	}
+	return nil
+}
+
 // ApplyAll applies newContent for every (path → bytes) pair in changes,
-// stopping on the first failure. Files absent from changes are never read,
+// stopping on the first failure. Symlinks are refused before any file is written,
+// because an RRSet deleted from only some of its files would change answers. Files absent from changes are never read,
 // renamed, or backed up. Iteration is sorted so behaviour is deterministic.
 func ApplyAll(changes map[string][]byte, logger *zap.Logger) error {
 	if logger == nil {
@@ -221,6 +233,11 @@ func ApplyAll(changes map[string][]byte, logger *zap.Logger) error {
 	}
 	slices.Sort(paths)
 
+	for _, p := range paths {
+		if err := refuseSymlink(p); errors.Is(err, errSymlink) {
+			return err
+		}
+	}
 	for _, p := range paths {
 		if err := applyFile(p, changes[p], logger); err != nil {
 			return err

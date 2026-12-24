@@ -42,8 +42,8 @@ func loadZoneTree(mainPath, origin, baseDir string, initialTTL uint32) ([]loaded
 	var merged []sourcedRR
 	visited := map[string]bool{}
 
-	var visit func(path string, stack []string) error
-	visit = func(path string, stack []string) error {
+	var visit func(path, origin string, stack []string) error
+	visit = func(path, origin string, stack []string) error {
 		if !filepath.IsAbs(path) && baseDir != "" {
 			path = filepath.Join(baseDir, path)
 		}
@@ -86,7 +86,7 @@ func loadZoneTree(mainPath, origin, baseDir string, initialTTL uint32) ([]loaded
 					if !filepath.IsAbs(target) {
 						target = filepath.Join(parentDir, target)
 					}
-					if err := visit(target, append(stack, absPath)); err != nil {
+					if err := visit(target, lx.Origin, append(stack, absPath)); err != nil {
 						return err
 					}
 				}
@@ -95,7 +95,7 @@ func loadZoneTree(mainPath, origin, baseDir string, initialTTL uint32) ([]loaded
 		return nil
 	}
 
-	if err := visit(mainPath, nil); err != nil {
+	if err := visit(mainPath, origin, nil); err != nil {
 		return nil, nil, err
 	}
 	return files, merged, nil
