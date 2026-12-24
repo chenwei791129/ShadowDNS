@@ -216,7 +216,7 @@ func TestResolveCNAMEFallback_NilRootZone_DoesNotPanic(t *testing.T) {
 			t.Errorf("ResolveCNAMEFallback panicked with nil rootZone: %v", r)
 		}
 	}()
-	rrs, _ := ResolveCNAMEFallback("backup.com.", dns.TypeA, "backup.com.", "backup.com.", nil, false)
+	rrs, _ := ResolveCNAMEFallback("backup.com.", dns.TypeA, "backup.com.", "backup.com.", nil, nil, false)
 	if rrs != nil {
 		t.Errorf("expected nil, got %v", rrs)
 	}
@@ -229,7 +229,7 @@ func TestResolveCNAMEFallback_CNAMEQtype_ReturnsNil(t *testing.T) {
 	rootZone := buildZone("root.com.",
 		newCNAME("alias.root.com.", "target.root.com."),
 	)
-	rrs, _ := ResolveCNAMEFallback("alias.backup.com.", dns.TypeCNAME, "backup.com.", "backup.com.", rootZone, false)
+	rrs, _ := ResolveCNAMEFallback("alias.backup.com.", dns.TypeCNAME, "backup.com.", "backup.com.", nil, rootZone, false)
 	if rrs != nil {
 		t.Errorf("expected nil for CNAME qtype, got %v", rrs)
 	}
@@ -537,7 +537,7 @@ func TestResolveCNAMEFallbackCollapse_RecordsOwnerCaseTTLAndImmutability(t *test
 	rootZone := collapseRootZone()
 	stored := rootZone.Lookup("pool-a.root.com.", dns.TypeA)
 
-	rrs, nodata, _ := ResolveCNAMEFallbackCollapse("WwW.BaCkup.Com.", dns.TypeA, "backup.com.", "Backup.Com.", rootZone, false)
+	rrs, nodata, _ := ResolveCNAMEFallbackCollapse("WwW.BaCkup.Com.", dns.TypeA, "backup.com.", "Backup.Com.", nil, rootZone, false)
 
 	if nodata {
 		t.Fatal("nodata = true, want false")
@@ -574,7 +574,7 @@ func TestResolveCNAMEFallbackCollapse_TerminalRDATAMatchesRewriteRR(t *testing.T
 		storedMX := rootZone.Lookup("mxhost.root.com.", dns.TypeMX)[0]
 		want := RewriteRR(storedMX, "root.com.", "Backup.Com.", flag).(*dns.MX).Mx
 
-		rrs, nodata, _ := ResolveCNAMEFallbackCollapse("www.backup.com.", dns.TypeMX, "backup.com.", "Backup.Com.", rootZone, flag)
+		rrs, nodata, _ := ResolveCNAMEFallbackCollapse("www.backup.com.", dns.TypeMX, "backup.com.", "Backup.Com.", nil, rootZone, flag)
 
 		if nodata || len(rrs) != 1 {
 			t.Fatalf("flag=%v: nodata=%v len=%d, want answer with 1 record", flag, nodata, len(rrs))
@@ -601,7 +601,7 @@ func TestResolveCNAMEFallbackCollapse_TailTemplatedTarget(t *testing.T) {
 	}
 
 	t.Run("rewrite_rdata_labels=true", func(t *testing.T) {
-		rrs, nodata, _ := ResolveCNAMEFallbackCollapse("www.example.net.", dns.TypeA, "example.net.", "example.net.", build(), true)
+		rrs, nodata, _ := ResolveCNAMEFallbackCollapse("www.example.net.", dns.TypeA, "example.net.", "example.net.", nil, build(), true)
 		if nodata || len(rrs) != 1 {
 			t.Fatalf("nodata=%v len=%d, want 1 synthesized CNAME", nodata, len(rrs))
 		}
@@ -618,7 +618,7 @@ func TestResolveCNAMEFallbackCollapse_TailTemplatedTarget(t *testing.T) {
 	})
 
 	t.Run("rewrite_rdata_labels=false", func(t *testing.T) {
-		rrs, nodata, _ := ResolveCNAMEFallbackCollapse("www.example.net.", dns.TypeA, "example.net.", "example.net.", build(), false)
+		rrs, nodata, _ := ResolveCNAMEFallbackCollapse("www.example.net.", dns.TypeA, "example.net.", "example.net.", nil, build(), false)
 		if nodata || len(rrs) != 1 {
 			t.Fatalf("nodata=%v len=%d, want 1 synthesized CNAME", nodata, len(rrs))
 		}
@@ -632,7 +632,7 @@ func TestResolveCNAMEFallbackCollapse_TailTemplatedTarget(t *testing.T) {
 // Chain-derived NODATA is expressed as nodata=true with zero records
 // (invariant: nodata=true ⇒ len(rrs)==0).
 func TestResolveCNAMEFallbackCollapse_NoData(t *testing.T) {
-	rrs, nodata, _ := ResolveCNAMEFallbackCollapse("www.backup.com.", dns.TypeAAAA, "backup.com.", "backup.com.", collapseRootZone(), false)
+	rrs, nodata, _ := ResolveCNAMEFallbackCollapse("www.backup.com.", dns.TypeAAAA, "backup.com.", "backup.com.", nil, collapseRootZone(), false)
 	if !nodata {
 		t.Fatal("nodata = false, want true (AAAA over A-only tail)")
 	}
@@ -645,7 +645,7 @@ func TestResolveCNAMEFallbackCollapse_NoData(t *testing.T) {
 // the next stage.
 func TestResolveCNAMEFallbackCollapse_NoCNAMEFallsThrough(t *testing.T) {
 	rootZone := buildZone("root.com.", aWithTTL("plain.root.com.", "192.0.2.1", 300))
-	rrs, nodata, _ := ResolveCNAMEFallbackCollapse("other.backup.com.", dns.TypeA, "backup.com.", "backup.com.", rootZone, false)
+	rrs, nodata, _ := ResolveCNAMEFallbackCollapse("other.backup.com.", dns.TypeA, "backup.com.", "backup.com.", nil, rootZone, false)
 	if nodata {
 		t.Error("nodata = true, want false (stage miss, not chain NODATA)")
 	}
@@ -868,7 +868,7 @@ func TestResolveCNAMEFallback_UncoveredTerminal_Withheld(t *testing.T) {
 		newNSEC("signed.root.com.", "next.root.com."),
 	)
 
-	rrs, withheld := ResolveCNAMEFallback("app.backup.com.", dns.TypeNSEC, "backup.com.", "backup.com.", rootZone, false)
+	rrs, withheld := ResolveCNAMEFallback("app.backup.com.", dns.TypeNSEC, "backup.com.", "backup.com.", nil, rootZone, false)
 
 	if len(rrs) != 1 {
 		t.Fatalf("expected 1 record (the CNAME link), got %d: %v", len(rrs), rrs)
@@ -916,7 +916,7 @@ func TestResolveCNAMEFallbackCollapse_UncoveredTerminal_NoData(t *testing.T) {
 		newNSEC("signed.root.com.", "next.root.com."),
 	)
 
-	rrs, nodata, withheld := ResolveCNAMEFallbackCollapse("www.backup.com.", dns.TypeNSEC, "backup.com.", "backup.com.", rootZone, false)
+	rrs, nodata, withheld := ResolveCNAMEFallbackCollapse("www.backup.com.", dns.TypeNSEC, "backup.com.", "backup.com.", nil, rootZone, false)
 
 	if !nodata {
 		t.Fatal("nodata = false, want true (all terminal records withheld)")
@@ -934,7 +934,7 @@ func TestResolveCollapse_NilRootZone_DoesNotPanic(t *testing.T) {
 	if rrs, nodata, _ := ResolveExactCollapse("q.backup.com.", dns.TypeA, "backup.com.", "backup.com.", nil, nil, false); rrs != nil || nodata {
 		t.Errorf("ResolveExactCollapse(nil root) = (%v, %v), want (nil, false)", rrs, nodata)
 	}
-	if rrs, nodata, _ := ResolveCNAMEFallbackCollapse("q.backup.com.", dns.TypeA, "backup.com.", "backup.com.", nil, false); rrs != nil || nodata {
+	if rrs, nodata, _ := ResolveCNAMEFallbackCollapse("q.backup.com.", dns.TypeA, "backup.com.", "backup.com.", nil, nil, false); rrs != nil || nodata {
 		t.Errorf("ResolveCNAMEFallbackCollapse(nil root) = (%v, %v), want (nil, false)", rrs, nodata)
 	}
 	if rrs, nodata, owner, _ := ResolveWildcardCollapse("q.backup.com.", dns.TypeA, "backup.com.", "backup.com.", nil, nil, false); rrs != nil || nodata || owner != "" {

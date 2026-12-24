@@ -694,7 +694,7 @@ func (s *Server) handleBackupQuery(
 	// spoofed-victim flood across alias domains that share the wildcard. RRL is
 	// a DoS mitigation, not per-zone QoS, so cross-alias aggregation is correct.
 	if st.CollapseFlags[match.RootZone] {
-		rrs, nodata, withheld := alias.ResolveCNAMEFallbackCollapse(qnameOrig, qtype, match.MatchedZone, backupOriginalCase, rootZone, rewriteRDATALabels)
+		rrs, nodata, withheld := alias.ResolveCNAMEFallbackCollapse(qnameOrig, qtype, match.MatchedZone, backupOriginalCase, backupZone, rootZone, rewriteRDATALabels)
 		if !nodata && len(rrs) == 0 && len(withheld) == 0 {
 			// Only the wildcard resolver's answer is wildcard-synthesized (the
 			// CNAME-fallback above is a real chain, keyed on the query name).
@@ -710,7 +710,7 @@ func (s *Server) handleBackupQuery(
 			return
 		}
 	} else {
-		if records, withheld := alias.ResolveCNAMEFallback(qnameOrig, qtype, match.MatchedZone, backupOriginalCase, rootZone, rewriteRDATALabels); answered(records, false, withheld) {
+		if records, withheld := alias.ResolveCNAMEFallback(qnameOrig, qtype, match.MatchedZone, backupOriginalCase, backupZone, rootZone, rewriteRDATALabels); answered(records, false, withheld) {
 			return
 		}
 
@@ -790,8 +790,8 @@ func (s *Server) negativeReply(
 			rcode = dns.RcodeSuccess // NODATA
 		}
 	} else {
-		// For root: check if any record exists at qname under any type.
-		if _, exists := rootZone.Records[qname]; exists {
+		// For root: check if qname exists, with records or as an empty non-terminal.
+		if rootZone.Exists(qname) {
 			rcode = dns.RcodeSuccess // NODATA
 		} else if rootZone.HasWildcard(qname) {
 			rcode = dns.RcodeSuccess // Wildcard NODATA
@@ -815,23 +815,13 @@ func (s *Server) negativeReply(
 	_ = w.WriteMsg(m)
 }
 
-// backupZoneHasName returns true if any record exists at qname (the backup-namespace
-// name) — either in the backup override zone or via the root zone after rewriting.
+// backupZoneHasName returns true if qname (the backup-namespace name) exists in
+// the backup override zone or the root zone, or is covered by a wildcard of either.
 func backupZoneHasName(backupZone *zone.Zone, rootZone *zone.Zone, match alias.Match, qname string) bool {
-	// Check the backup override zone first.
-	if backupZone != nil {
-		if _, exists := backupZone.Records[qname]; exists {
-			return true
-		}
-	}
-
-	// Check the root zone by rewriting qname to the root namespace.
 	rootQName := alias.RewriteQName(qname, match.MatchedZone, match.RootZone)
-	if _, exists := rootZone.Records[rootQName]; exists {
+	if rootZone.Exists(rootQName) || (backupZone != nil && backupZone.Exists(qname)) {
 		return true
 	}
-
-	// Check wildcard match in either zone.
 	_, _, found := rootZone.LookupWildcardOverlay(rootQName, 0, backupZone, qname)
 	return found
 }

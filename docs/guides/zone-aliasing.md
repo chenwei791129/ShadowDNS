@@ -26,7 +26,7 @@ Client query
      |   in-memory zone tree (map[ownerName][]RR), O(1) per owner name.
      |   On no exact hit, attempts wildcard matching: strips labels
      |   left to right, level by level, until a `*.<parent>` entry
-     |   is found, or a name with records of its own blocks it.
+     |   is found, or an existing name blocks it.
      |
      v
 [ In-Bailiwick Rewrite ]
@@ -56,7 +56,7 @@ At query time, the resolver performs a **longest-suffix match** against the alia
 
 Zone data is stored as `map[viewName]map[zoneName]*Zone`, with each `Zone` holding a `map[ownerName][]dns.RR`. All structures are read-only after startup, so the read path requires no locking.
 
-If an exact match returns no records, ShadowDNS removes one DNS label at a time and checks the map for `*.<parent>`. The search stops at the zone origin or a parent name with records of its own. The queried name itself does not block a wildcard, even when it has records of other types. Unlike RFC 4592, a name that exists only because it has descendants does not block a wildcard. ShadowDNS supports CNAME wildcard synthesis and rewrites the owner name in the response.
+ShadowDNS looks for a wildcard only if the queried name does not exist (RFC 4592). A name exists if it or any of its descendants has records of any type, including backup overrides in a backup zone. ShadowDNS removes one DNS label at a time and checks `*.<parent>`, stopping at the first parent that exists. ShadowDNS supports CNAME wildcard synthesis and rewrites the owner name in the response.
 
 Unless [CNAME chain collapsing](cname-chain-collapsing.md) is on, a CNAME is followed only within the same zone, for at most 8 CNAME records. When the target is in another zone, the answer contains only the CNAME, even if ShadowDNS also serves that zone.
 

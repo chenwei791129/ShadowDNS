@@ -33,6 +33,39 @@ type Zone struct {
 	SOA     *dns.SOA
 	Records map[string]*qtypeStore
 	Role    Role
+
+	// emptyNames indexes empty non-terminals below Origin (RFC 4592 section 2.2.2).
+	// Names that gain records later can stay here: Exists checks both maps.
+	emptyNames map[string]struct{}
+}
+
+// Exists reports whether name exists in the zone: it has records, or a name below
+// it does. name must be in lookup-fold form.
+func (z *Zone) Exists(name string) bool {
+	if _, ok := z.Records[name]; ok {
+		return true
+	}
+	_, ok := z.emptyNames[name]
+	return ok
+}
+
+// addEmptyNames records the names between owner and the zone origin.
+func (z *Zone) addEmptyNames(owner string) {
+	for {
+		off, end := dnsutil.NextLabel(owner, 0)
+		if end {
+			return
+		}
+		owner = owner[off:]
+		// The names above an existing name are already known.
+		if owner == z.Origin || !dnsutil.IsInZone(owner, z.Origin) || z.Exists(owner) {
+			return
+		}
+		if z.emptyNames == nil {
+			z.emptyNames = make(map[string]struct{})
+		}
+		z.emptyNames[owner] = struct{}{}
+	}
 }
 
 // qtypeStore holds the RRs at one owner, either inline (single qtype) or
@@ -97,6 +130,7 @@ func (z *Zone) AddRR(rr dns.RR) bool {
 	switch {
 	case !ok:
 		z.Records[key] = &qtypeStore{single: true, qtype: qtype, rrs: []dns.RR{rr}}
+		z.addEmptyNames(key)
 	case s.single && s.qtype == qtype:
 		if containsDuplicate(s.rrs, rr) {
 			stored = false
@@ -172,7 +206,8 @@ func (z *Zone) LookupWildcard(qname string, qtype uint16) ([]dns.RR, bool) {
 // same labels. A wildcard may exist in either zone. fromOverlay tells that the
 // records come from overlay.
 func (z *Zone) LookupWildcardOverlay(qname string, qtype uint16, overlay *Zone, overlayQName string) (rrs []dns.RR, fromOverlay, found bool) {
-	if qname == z.Origin {
+	// A name that exists is never covered by a wildcard (RFC 4592 section 2.2.1).
+	if qname == z.Origin || z.Exists(qname) || (overlay != nil && overlay.Exists(overlayQName)) {
 		return nil, false, false
 	}
 
@@ -223,8 +258,9 @@ func (z *Zone) LookupWildcardOverlay(qname string, qtype uint16, overlay *Zone, 
 			return rrs, fromOverlay, true
 		}
 
-		// ENT blocker: if the parent name itself has records, stop.
-		if _, exists := z.Records[parent]; exists {
+		// An existing parent is the closest encloser: only the wildcard directly
+		// below it could have matched.
+		if z.Exists(parent) || (overlay != nil && overlay.Exists(overlayQName)) {
 			return nil, false, false
 		}
 
@@ -323,6 +359,13 @@ const MaxCNAMEDepth = 8
 // non-nil, the caller must use only the returned slice afterwards; dst and
 // the result share the underlying array.
 func (z *Zone) FollowCNAME(dst []dns.RR, initial []dns.RR, qtype uint16) []dns.RR {
+	return z.FollowCNAMEOverlay(dst, initial, qtype, nil)
+}
+
+// FollowCNAMEOverlay is FollowCNAME for a backup zone: z is the root zone, and
+// overlay, which may be nil, holds the records that replace the root's. All
+// records come from z, but a target that exists in overlay gets no wildcard.
+func (z *Zone) FollowCNAMEOverlay(dst []dns.RR, initial []dns.RR, qtype uint16, overlay *Zone) []dns.RR {
 	answer := dst
 	if answer == nil {
 		answer = make([]dns.RR, 0, MaxCNAMEDepth+1)
@@ -350,13 +393,12 @@ func (z *Zone) FollowCNAME(dst []dns.RR, initial []dns.RR, qtype uint16) []dns.R
 			continue
 		}
 
-		wRRs, wFound := z.LookupWildcard(target, qtype)
-		if wFound && len(wRRs) > 0 {
+		if wRRs := z.targetWildcard(target, qtype, overlay); len(wRRs) > 0 {
 			answer = append(answer, copyWithOwner(wRRs, target)...)
 			break
 		}
 
-		if wCNAMEs, _ := z.LookupWildcard(target, dns.TypeCNAME); len(wCNAMEs) > 0 {
+		if wCNAMEs := z.targetWildcard(target, dns.TypeCNAME, overlay); len(wCNAMEs) > 0 {
 			answer = append(answer, copyWithOwner(wCNAMEs, target)...)
 			continue
 		}
@@ -365,6 +407,23 @@ func (z *Zone) FollowCNAME(dst []dns.RR, initial []dns.RR, qtype uint16) []dns.R
 	}
 
 	return answer
+}
+
+// targetWildcard returns z's wildcard records for a CNAME target, unless the target
+// exists in z or, under its backup name, in overlay.
+func (z *Zone) targetWildcard(target string, qtype uint16, overlay *Zone) []dns.RR {
+	if overlay != nil {
+		overlayTarget := strings.TrimSuffix(target, z.Origin) + overlay.Origin
+		rrs, fromOverlay, _ := z.LookupWildcardOverlay(target, qtype, overlay, overlayTarget)
+		if fromOverlay {
+			// Take z's records at the same wildcard, not at one further up.
+			owner := strings.ToLower(rrs[0].Header().Name)
+			return z.Lookup(strings.TrimSuffix(owner, overlay.Origin)+z.Origin, qtype)
+		}
+		return rrs
+	}
+	rrs, _ := z.LookupWildcard(target, qtype)
+	return rrs
 }
 
 // copyWithOwner returns deep copies of rrs with owner name set to name.

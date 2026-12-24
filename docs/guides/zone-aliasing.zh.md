@@ -23,8 +23,8 @@ Client query
      |   在選定 view 的記憶體 zone tree（map[ownerName][]RR）中
      |   尋找符合的 owner entry，每個 owner name O(1) 查詢。
      |   無精確命中時，嘗試 wildcard 比對：由左而右逐層剝除
-     |   label，直到找到 `*.<parent>` entry，或被本身有紀錄的
-     |   名稱阻擋。
+     |   label，直到找到 `*.<parent>` entry，或被已存在的名稱
+     |   阻擋。
      |
      v
 [ In-Bailiwick Rewrite ]
@@ -53,7 +53,7 @@ Response sent to client
 
 Zone 資料以 `map[viewName]map[zoneName]*Zone` 儲存，每個 `Zone` 持有 `map[ownerName][]dns.RR`。所有結構在啟動後唯讀，讀取路徑不需要任何鎖。
 
-精確比對找不到紀錄時，ShadowDNS 會從查詢名稱逐一移除 DNS label，並在 map 中查找 `*.<parent>`。到達 zone origin 或遇到本身有紀錄的上層名稱時，就會停止搜尋。查詢名稱本身即使有其他類型的紀錄，也不會阻擋 wildcard。與 RFC 4592 不同的是，僅因下層名稱而存在的名稱不會阻擋 wildcard。ShadowDNS 支援 CNAME wildcard 合成，並會改寫回應中的 owner name。
+依 RFC 4592，ShadowDNS 只在查詢名稱不存在時才會搜尋 wildcard。只要名稱本身或其下層的任何名稱有任一類型的紀錄，該名稱就算存在；在備援 zone 中，覆寫紀錄也算在內。ShadowDNS 會逐一移除 DNS label，查找 `*.<parent>`，直到遇到第一個存在的上層名稱為止。ShadowDNS 支援 CNAME wildcard 合成，並會改寫回應中的 owner name。
 
 除非啟用 [CNAME 鏈收合](cname-chain-collapsing.md)，否則 ShadowDNS 只在同一個 zone 內追蹤 CNAME，最多 8 筆。若目標位於其他 zone，即使該 zone 也由 ShadowDNS 服務，回應仍只包含 CNAME。
 

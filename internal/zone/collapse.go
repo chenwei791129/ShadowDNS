@@ -59,6 +59,11 @@ type CollapseResult struct {
 // (empty slice, non-CNAME last element) fail closed to CollapseNoData; the
 // function never panics.
 func (z *Zone) CollapseCNAME(initial []dns.RR, qtype uint16) CollapseResult {
+	return z.CollapseCNAMEOverlay(initial, qtype, nil)
+}
+
+// CollapseCNAMEOverlay is CollapseCNAME for a backup zone; see FollowCNAMEOverlay.
+func (z *Zone) CollapseCNAMEOverlay(initial []dns.RR, qtype uint16, overlay *Zone) CollapseResult {
 	if len(initial) == 0 {
 		return CollapseResult{Outcome: CollapseNoData}
 	}
@@ -85,13 +90,12 @@ func (z *Zone) CollapseCNAME(initial []dns.RR, qtype uint16) CollapseResult {
 
 		next := z.Lookup(target, dns.TypeCNAME)
 		if len(next) == 0 && qtype != dns.TypeCNAME {
-			wRRs, wFound := z.LookupWildcard(target, qtype)
-			if wFound && len(wRRs) > 0 {
+			if wRRs := z.targetWildcard(target, qtype, overlay); len(wRRs) > 0 {
 				return CollapseResult{Outcome: CollapseRecords, RRs: wRRs, MinTTL: minRRTTL(minTTL, wRRs)}
 			}
 		}
 		if len(next) == 0 {
-			next, _ = z.LookupWildcard(target, dns.TypeCNAME)
+			next = z.targetWildcard(target, dns.TypeCNAME, overlay)
 		}
 		if len(next) == 0 {
 			return CollapseResult{Outcome: CollapseNoData, MinTTL: minTTL}

@@ -89,7 +89,7 @@ func ResolveExactNoCNAME(qname string, qtype uint16, backupOrigin, backupOrigina
 		return nil, nil
 	}
 
-	return finalizeBackupRRs(rootRRs, qtype, rootZone, backupOriginalCase, rewriteRDATALabels)
+	return finalizeBackupRRs(rootRRs, qtype, backupZone, rootZone, backupOriginalCase, rewriteRDATALabels)
 }
 
 // ResolveCNAMEFallback performs only the RFC 1034 §3.6.2 CNAME-fallback
@@ -99,7 +99,7 @@ func ResolveExactNoCNAME(qname string, qtype uint16, backupOrigin, backupOrigina
 // qtypes) or when no CNAME exists at the qname.
 //
 // MUST NOT panic on any input.
-func ResolveCNAMEFallback(qname string, qtype uint16, backupOrigin, backupOriginalCase string, rootZone *zone.Zone, rewriteRDATALabels bool) ([]dns.RR, []WithheldRecord) {
+func ResolveCNAMEFallback(qname string, qtype uint16, backupOrigin, backupOriginalCase string, backupZone *zone.Zone, rootZone *zone.Zone, rewriteRDATALabels bool) ([]dns.RR, []WithheldRecord) {
 	if rootZone == nil || qtype == dns.TypeCNAME {
 		return nil, nil
 	}
@@ -111,7 +111,7 @@ func ResolveCNAMEFallback(qname string, qtype uint16, backupOrigin, backupOrigin
 		return nil, nil
 	}
 
-	return finalizeBackupRRs(rootRRs, qtype, rootZone, backupOriginalCase, rewriteRDATALabels)
+	return finalizeBackupRRs(rootRRs, qtype, backupZone, rootZone, backupOriginalCase, rewriteRDATALabels)
 }
 
 // ResolveExact performs the exact-match portion of backup-zone resolution:
@@ -126,7 +126,7 @@ func ResolveExact(qname string, qtype uint16, backupOrigin, backupOriginalCase s
 	if rrs, withheld := ResolveExactNoCNAME(qname, qtype, backupOrigin, backupOriginalCase, backupZone, rootZone, rewriteRDATALabels); len(rrs) > 0 || len(withheld) > 0 {
 		return rrs, withheld
 	}
-	return ResolveCNAMEFallback(qname, qtype, backupOrigin, backupOriginalCase, rootZone, rewriteRDATALabels)
+	return ResolveCNAMEFallback(qname, qtype, backupOrigin, backupOriginalCase, backupZone, rootZone, rewriteRDATALabels)
 }
 
 // ResolveWildcard performs the wildcard-synthesis portion of backup-zone
@@ -164,7 +164,7 @@ func ResolveWildcard(qname string, qtype uint16, backupOrigin, backupOriginalCas
 
 	// wRRs are the stored wildcard RRs; their owner is the "*.<root-origin>"
 	// node, taken before synthesizeWildcardRRs rewrites owners to the qname.
-	rrs, withheld := synthesizeWildcardRRs(wRRs, qname, qtype, backupOrigin, backupOriginalCase, rootZone, rewriteRDATALabels)
+	rrs, withheld := synthesizeWildcardRRs(wRRs, qname, qtype, backupOrigin, backupOriginalCase, backupZone, rootZone, rewriteRDATALabels)
 	return rrs, wRRs[0].Header().Name, withheld
 }
 
@@ -185,7 +185,7 @@ func synthesizeOverride(rrs []dns.RR, qname string) []dns.RR {
 // original qname's prefix, then finalize. The suffix is the lookup-fold root
 // origin; finalizeBackupRRs → RewriteRR will rewrite that suffix to
 // backupOriginalCase, yielding a fully case-preserving owner.
-func synthesizeWildcardRRs(wRRs []dns.RR, qname string, qtype uint16, backupOrigin, backupOriginalCase string, rootZone *zone.Zone, rewriteRDATALabels bool) ([]dns.RR, []WithheldRecord) {
+func synthesizeWildcardRRs(wRRs []dns.RR, qname string, qtype uint16, backupOrigin, backupOriginalCase string, backupZone *zone.Zone, rootZone *zone.Zone, rewriteRDATALabels bool) ([]dns.RR, []WithheldRecord) {
 	// Filter the STORED wildcard records before stamping the per-query owner,
 	// so a withheld record reports the zone-bounded "*.<root-origin>" node —
 	// never the attacker-controlled synthesized name. The withheld owner
@@ -206,7 +206,7 @@ func synthesizeWildcardRRs(wRRs []dns.RR, qname string, qtype uint16, backupOrig
 
 	// Chain-terminal records withheld here carry their real stored owners
 	// (FollowCNAME walks actual zone nodes), so they are zone-bounded too.
-	rrs, more := finalizeBackupRRs(rootRRs, qtype, rootZone, backupOriginalCase, rewriteRDATALabels)
+	rrs, more := finalizeBackupRRs(rootRRs, qtype, backupZone, rootZone, backupOriginalCase, rewriteRDATALabels)
 	return rrs, append(withheld, more...)
 }
 
@@ -230,7 +230,7 @@ func ResolveExactCollapse(qname string, qtype uint16, backupOrigin, backupOrigin
 		rrs, withheld := ResolveExactNoCNAME(qname, qtype, backupOrigin, backupOriginalCase, backupZone, rootZone, rewriteRDATALabels)
 		return rrs, false, withheld
 	}
-	return collapseChainAt(qname, qtype, backupOrigin, backupOriginalCase, rootZone, rewriteRDATALabels)
+	return collapseChainAt(qname, qtype, backupOrigin, backupOriginalCase, backupZone, rootZone, rewriteRDATALabels)
 }
 
 // ResolveCNAMEFallbackCollapse mirrors ResolveCNAMEFallback under the unified
@@ -238,25 +238,25 @@ func ResolveExactCollapse(qname string, qtype uint16, backupOrigin, backupOrigin
 // of emitted. See ResolveExactCollapse for the nodata contract.
 //
 // MUST NOT panic on any input.
-func ResolveCNAMEFallbackCollapse(qname string, qtype uint16, backupOrigin, backupOriginalCase string, rootZone *zone.Zone, rewriteRDATALabels bool) ([]dns.RR, bool, []WithheldRecord) {
+func ResolveCNAMEFallbackCollapse(qname string, qtype uint16, backupOrigin, backupOriginalCase string, backupZone *zone.Zone, rootZone *zone.Zone, rewriteRDATALabels bool) ([]dns.RR, bool, []WithheldRecord) {
 	if rootZone == nil || qtype == dns.TypeCNAME {
 		return nil, false, nil
 	}
-	return collapseChainAt(qname, qtype, backupOrigin, backupOriginalCase, rootZone, rewriteRDATALabels)
+	return collapseChainAt(qname, qtype, backupOrigin, backupOriginalCase, backupZone, rootZone, rewriteRDATALabels)
 }
 
 // collapseChainAt is the chase pipeline shared by ResolveExactCollapse and
 // ResolveCNAMEFallbackCollapse: fold the qname, rewrite it into the root
 // namespace, look up the CNAME RRset there, and collapse the chain. Returns
 // (nil, false, nil) when no CNAME exists at the rewritten name (stage miss).
-func collapseChainAt(qname string, qtype uint16, backupOrigin, backupOriginalCase string, rootZone *zone.Zone, rewriteRDATALabels bool) ([]dns.RR, bool, []WithheldRecord) {
+func collapseChainAt(qname string, qtype uint16, backupOrigin, backupOriginalCase string, backupZone *zone.Zone, rootZone *zone.Zone, rewriteRDATALabels bool) ([]dns.RR, bool, []WithheldRecord) {
 	qnameFold := dnsutil.LookupKey(qname)
 	rootQName := RewriteQName(qnameFold, backupOrigin, rootZone.Origin)
 	initial := rootZone.Lookup(rootQName, dns.TypeCNAME)
 	if len(initial) == 0 {
 		return nil, false, nil
 	}
-	return collapseBackupResult(rootZone.CollapseCNAME(initial, qtype), qname, rootZone, backupOriginalCase, rewriteRDATALabels)
+	return collapseBackupResult(rootZone.CollapseCNAMEOverlay(initial, qtype, backupZone), qname, rootZone, backupOriginalCase, rewriteRDATALabels)
 }
 
 // ResolveWildcardCollapse mirrors ResolveWildcard under the unified collapse
@@ -287,7 +287,7 @@ func ResolveWildcardCollapse(qname string, qtype uint16, backupOrigin, backupOri
 			return synthesizeOverride(wRRs, qname), false, wRRs[0].Header().Name, nil
 		}
 		if len(wRRs) > 0 {
-			rrs, withheld := synthesizeWildcardRRs(wRRs, qname, qtype, backupOrigin, backupOriginalCase, rootZone, rewriteRDATALabels)
+			rrs, withheld := synthesizeWildcardRRs(wRRs, qname, qtype, backupOrigin, backupOriginalCase, backupZone, rootZone, rewriteRDATALabels)
 			return rrs, false, wRRs[0].Header().Name, withheld
 		}
 	}
@@ -296,7 +296,7 @@ func ResolveWildcardCollapse(qname string, qtype uint16, backupOrigin, backupOri
 	if len(wCNAMEs) == 0 {
 		return nil, false, "", nil
 	}
-	rrs, nodata, withheld := collapseBackupResult(rootZone.CollapseCNAME(wCNAMEs, qtype), qname, rootZone, backupOriginalCase, rewriteRDATALabels)
+	rrs, nodata, withheld := collapseBackupResult(rootZone.CollapseCNAMEOverlay(wCNAMEs, qtype, backupZone), qname, rootZone, backupOriginalCase, rewriteRDATALabels)
 	return rrs, nodata, wCNAMEs[0].Header().Name, withheld
 }
 
@@ -354,10 +354,10 @@ func collapseBackupResult(res zone.CollapseResult, qname string, rootZone *zone.
 // backupOriginalCase MUST be the operator-authored YAML case for the backup
 // origin (FQDN with trailing dot); forwarded to RewriteRR as the on-wire
 // backup origin.
-func finalizeBackupRRs(rootRRs []dns.RR, qtype uint16, rootZone *zone.Zone, backupOriginalCase string, rewriteRDATALabels bool) ([]dns.RR, []WithheldRecord) {
+func finalizeBackupRRs(rootRRs []dns.RR, qtype uint16, backupZone *zone.Zone, rootZone *zone.Zone, backupOriginalCase string, rewriteRDATALabels bool) ([]dns.RR, []WithheldRecord) {
 	if len(rootRRs) > 0 && qtype != dns.TypeCNAME {
 		if _, ok := rootRRs[len(rootRRs)-1].(*dns.CNAME); ok {
-			rootRRs = rootZone.FollowCNAME(nil, rootRRs, qtype)
+			rootRRs = rootZone.FollowCNAMEOverlay(nil, rootRRs, qtype, backupZone)
 		}
 	}
 	kept, withheld := FilterBackupRRs(rootRRs)

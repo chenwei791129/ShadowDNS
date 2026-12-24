@@ -40,7 +40,7 @@ Client query
      |   zone tree (a map[ownerName][]RR). O(1) lookup per owner name.
      |   If no exact match is found, wildcard matching is attempted:
      |   labels are stripped left-to-right until a `*.<parent>` entry is
-     |   found or a name with records of its own blocks the search.
+     |   found or an existing name blocks the search.
      |
      v
 [ In-Bailiwick Rewrite ]
@@ -58,7 +58,7 @@ Response sent to client
 
 **Alias Resolver**: At query time, the resolver performs a longest-suffix match against the alias map (built from the `aliases` section of `shadowdns.yaml` at startup). A backup zone entry is a thin pointer — the resolver strips the backup suffix, replaces it with the root suffix, and hands the rewritten name to the zone lookup. The original backup name is retained so the rewrite stage can restore it.
 
-**Zone Lookup**: Zone data is stored as `map[viewName]map[zoneName]*Zone`. Each `Zone` holds a `map[ownerName][]dns.RR`. All structures are read-only after startup; no locking is required on the read path. When an exact match returns no records, the server falls back to wildcard matching: it strips one DNS label at a time from the query name and probes for a `*.<parent>` entry in the map, stopping at the zone origin or at a parent name that has records of its own. Backup override records (TXT, MX, SRV from a backup zone's own file, if provided) are stored separately and replace the root's record set when the query matches their name and type exactly.
+**Zone Lookup**: Zone data is stored as `map[viewName]map[zoneName]*Zone`. Each `Zone` holds a `map[ownerName][]dns.RR`. All structures are read-only after startup; no locking is required on the read path. When the queried name does not exist, the server falls back to wildcard matching: it strips one DNS label at a time from the query name and probes for a `*.<parent>` entry in the map, stopping at the first parent name that exists (RFC 4592). Backup override records (TXT, MX, SRV from a backup zone's own file, if provided) are stored separately and replace the root's record set of the same name and type, including wildcard names.
 
 **In-Bailiwick Rewrite**: The rewrite rule is intentionally conservative. Owner names are always rewritten (they are always in-bailiwick by definition). RDATA names are rewritten only when they point into the root zone — ensuring that the rewritten name will also resolve correctly through the same alias mechanism. A/AAAA records carry IP addresses and are never rewritten. TXT RDATA is opaque and is never rewritten, even if it contains a string that matches the root domain name.
 
@@ -72,7 +72,7 @@ Response sent to client
 - `listen-on-v6` binds each IPv6 address individually, like `listen-on` for IPv4. It accepts `none`, explicit IPv6 addresses (e.g. `2001:db8::1`) and `any` (all local IPv6 interface addresses, including `::1` but excluding link-local `fe80::/10` addresses that require a zone index). IPv6 is opt-in: omitting `listen-on-v6` leaves IPv4-only deployments unchanged. ShadowDNS logs unsupported tokens (IPv4 literals, `!addr`, ACL names) at WARN and skips them without stopping startup. `--listen` accepts bracketed IPv6 addresses (e.g. `[::1]:5353`); `:PORT` uses the combined addresses from `listen-on` and `listen-on-v6`, IPv4 first
 - `view "<name>" { match-clients { ... }; ... }` with first-match semantics
 - `match-clients` rule types: `geoip country <ISO-2>`, `geoip asnum "AS<N> <description>"`, bare IPv4 address, IPv4 CIDR prefix, `any`
-- Wildcard record matching based on RFC 4592 (unlike the RFC, a name without records of its own does not block a wildcard), CNAME wildcard synthesis, and correct owner name rewriting in responses
+- Wildcard record matching per RFC 4592, CNAME wildcard synthesis, and correct owner name rewriting in responses
 - Zone files in RFC 1035 master file format (`$TTL`, `$ORIGIN`, `@`, multi-line `(...)`, `;` comments)
 - `$INCLUDE` / `$include` directive with both bare path (`$include /path/to/file`) and BIND-style double-quoted path (`$include "/path/to/file"`); the directive name is case-insensitive. Both forms also work inside included fragments. Limitation: the path itself MUST NOT contain whitespace, even when quoted
 - `type master;` zones

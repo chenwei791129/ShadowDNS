@@ -33,7 +33,6 @@ The full tier-by-tier classification and the per-directive summary live on the [
 
 - **Delegations:** ShadowDNS does not return referrals. It answers names below a delegated child zone like any other name in the parent zone: from records there, such as glue, or a wildcard, and otherwise with NXDOMAIN or NODATA.
 - **CNAME alongside other records:** a name, including the zone apex, can have a CNAME and other record types without a warning. ShadowDNS returns the requested type if present, otherwise the CNAME. With [CNAME chain collapsing](guides/cname-chain-collapsing.md) on, the CNAME itself may be hidden.
-- **Wildcards:** a name that exists with other record types still gets a wildcard answer for a missing type. With `host TXT` and `* A`, a query for `host A` returns the wildcard address, where BIND returns NODATA.
 - **Large UDP answers:** an answer larger than the client's EDNS size, or 512 bytes without EDNS, is truncated with TC=1 and the client must retry over TCP.
 - **Unused options:** settings such as `version` and `minimal-responses` load but have no effect; see [Supported options directives](configuration/named-conf.md#supported-options-directives).
 
