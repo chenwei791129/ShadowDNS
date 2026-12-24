@@ -99,7 +99,7 @@ assets.example.com.  300  IN  CNAME  assets.example.com.c.cdn.example.org.
 - 備援網域不可等於它的 root（self-alias 會被拒絕）。
 - 沒有列在這裡的網域視為獨立的 root zone，完整載入記憶體。
 - 備援 zone 可在自己的 zone 檔中提供 TXT、MX、SRV 覆寫紀錄。A、AAAA、CNAME、NS、SOA 一律從 root 繼承，因此 ShadowDNS 會丟棄備援 zone 檔中的這些紀錄。每個 zone 會以一行 INFO `backup-override zone: drop summary` 依類型列出丟棄的數量；只有 DEBUG 會逐筆列出。
-- 覆寫紀錄會取代該名稱與類型的整組紀錄。例如，備援 zone file 只要在 apex 有一筆 TXT，root apex 的所有 TXT（包括 SPF）就都不會出現。請勿使用 wildcard 覆寫紀錄：wildcard 合成的回應不會採用，但 root 有相同的 wildcard 與類型時，AXFR 會傳送覆寫紀錄。
+- 覆寫紀錄會取代該名稱與類型的整組紀錄。例如，備援 zone file 只要在 apex 有一筆 TXT，root apex 的所有 TXT（包括 SPF）就都不會出現。Wildcard 名稱也適用：備援 zone file 中的 `* IN TXT` 會取代 root 的 wildcard TXT 紀錄。
 - 名稱比對不分大小寫。由 root 改寫而來的名稱，使用此檔案中備援網域的大小寫。
 
 Zone aliasing 的查詢處理細節請見 [Zone Aliasing 原理](../guides/zone-aliasing.md)。

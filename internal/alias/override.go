@@ -54,7 +54,7 @@ func Resolve(qname string, qtype uint16, backupOrigin, backupOriginalCase string
 	if rrs, withheld := ResolveExact(qname, qtype, backupOrigin, backupOriginalCase, backupZone, rootZone, rewriteRDATALabels); len(rrs) > 0 || len(withheld) > 0 {
 		return rrs, withheld
 	}
-	if rrs, _, withheld := ResolveWildcard(qname, qtype, backupOrigin, backupOriginalCase, rootZone, rewriteRDATALabels); len(rrs) > 0 || len(withheld) > 0 {
+	if rrs, _, withheld := ResolveWildcard(qname, qtype, backupOrigin, backupOriginalCase, backupZone, rootZone, rewriteRDATALabels); len(rrs) > 0 || len(withheld) > 0 {
 		return rrs, withheld
 	}
 	return nil, nil
@@ -130,30 +130,33 @@ func ResolveExact(qname string, qtype uint16, backupOrigin, backupOriginalCase s
 }
 
 // ResolveWildcard performs the wildcard-synthesis portion of backup-zone
-// resolution. Returns nil records when no wildcard covers the rewritten qname.
-// The second return value is the matched wildcard owner node in root-namespace
-// form ("*.<root-origin>", the stored wildcard node name BEFORE it is rewritten
-// to the query name) — empty when no wildcard matched. Callers use it as the
+// resolution. As with exact names, an override in backupZone (which may be nil)
+// replaces the root's records of that type. The second return value is the
+// stored wildcard owner in the root zone or, for an override, the backup zone.
+// A miss returns nil records and an empty owner. Callers use the owner as the
 // rate-limit account name so a flood of distinct labels under one wildcard
 // aggregates into a single account instead of one per label.
 //
 // MUST NOT panic on any input.
-func ResolveWildcard(qname string, qtype uint16, backupOrigin, backupOriginalCase string, rootZone *zone.Zone, rewriteRDATALabels bool) ([]dns.RR, string, []WithheldRecord) {
+func ResolveWildcard(qname string, qtype uint16, backupOrigin, backupOriginalCase string, backupZone *zone.Zone, rootZone *zone.Zone, rewriteRDATALabels bool) ([]dns.RR, string, []WithheldRecord) {
 	if rootZone == nil {
 		return nil, "", nil
 	}
 
 	qnameFold := dnsutil.LookupKey(qname)
 	rootQName := RewriteQName(qnameFold, backupOrigin, rootZone.Origin)
-	wRRs, wFound := rootZone.LookupWildcard(rootQName, qtype)
+	wRRs, override, wFound := rootZone.LookupWildcardOverlay(rootQName, qtype, backupZone, qnameFold)
+	if override {
+		return synthesizeOverride(wRRs, qname), wRRs[0].Header().Name, nil
+	}
 	if wFound && len(wRRs) == 0 && qtype != dns.TypeCNAME {
-		wRRs, _ = rootZone.LookupWildcard(rootQName, dns.TypeCNAME)
+		wRRs, _, _ = rootZone.LookupWildcardOverlay(rootQName, dns.TypeCNAME, backupZone, qnameFold)
 	}
 	if len(wRRs) == 0 {
 		// wFound=true but no records of the requested type is a NODATA case.
 		// We return nil here because the caller (handleBackupQuery) falls
 		// through to negativeReply, which re-derives wildcard presence via
-		// backupZoneHasName → rootZone.HasWildcard and sets RCODE=NOERROR
+		// backupZoneHasName and sets RCODE=NOERROR
 		// (NODATA) instead of NXDOMAIN. If that call chain is ever short-
 		// circuited, this coupling must be revisited.
 		return nil, "", nil
@@ -163,6 +166,17 @@ func ResolveWildcard(qname string, qtype uint16, backupOrigin, backupOriginalCas
 	// node, taken before synthesizeWildcardRRs rewrites owners to the qname.
 	rrs, withheld := synthesizeWildcardRRs(wRRs, qname, qtype, backupOrigin, backupOriginalCase, rootZone, rewriteRDATALabels)
 	return rrs, wRRs[0].Header().Name, withheld
+}
+
+// synthesizeOverride copies a wildcard override set with qname as its owner. The
+// records are already in the backup namespace, so nothing is rewritten or withheld.
+func synthesizeOverride(rrs []dns.RR, qname string) []dns.RR {
+	out := make([]dns.RR, len(rrs))
+	for i, rr := range rrs {
+		out[i] = rr.Clone()
+		out[i].Header().Name = qname
+	}
+	return out
 }
 
 // synthesizeWildcardRRs is the legacy wildcard-emission tail shared by
@@ -254,12 +268,12 @@ func collapseChainAt(qname string, qtype uint16, backupOrigin, backupOriginalCas
 // for the nodata contract.
 //
 // MUST NOT panic on any input.
-// The third return value is the matched wildcard owner node in root-namespace
-// form ("*.<root-origin>") — empty when no wildcard produced records — used by
+// The third return value is the stored wildcard owner, or an empty string
+// when no wildcard produced records. It is used by
 // the caller as the rate-limit account name to aggregate wildcard floods (see
 // ResolveWildcard). It is set for both the direct wildcard-qtype hit and the
 // wildcard-CNAME-chain outcome, since both emit wildcard-synthesized answers.
-func ResolveWildcardCollapse(qname string, qtype uint16, backupOrigin, backupOriginalCase string, rootZone *zone.Zone, rewriteRDATALabels bool) ([]dns.RR, bool, string, []WithheldRecord) {
+func ResolveWildcardCollapse(qname string, qtype uint16, backupOrigin, backupOriginalCase string, backupZone *zone.Zone, rootZone *zone.Zone, rewriteRDATALabels bool) ([]dns.RR, bool, string, []WithheldRecord) {
 	if rootZone == nil {
 		return nil, false, "", nil
 	}
@@ -268,13 +282,17 @@ func ResolveWildcardCollapse(qname string, qtype uint16, backupOrigin, backupOri
 	rootQName := RewriteQName(qnameFold, backupOrigin, rootZone.Origin)
 
 	if qtype != dns.TypeCNAME {
-		if wRRs, wFound := rootZone.LookupWildcard(rootQName, qtype); wFound && len(wRRs) > 0 {
+		wRRs, override, _ := rootZone.LookupWildcardOverlay(rootQName, qtype, backupZone, qnameFold)
+		if override {
+			return synthesizeOverride(wRRs, qname), false, wRRs[0].Header().Name, nil
+		}
+		if len(wRRs) > 0 {
 			rrs, withheld := synthesizeWildcardRRs(wRRs, qname, qtype, backupOrigin, backupOriginalCase, rootZone, rewriteRDATALabels)
 			return rrs, false, wRRs[0].Header().Name, withheld
 		}
 	}
 
-	wCNAMEs, _ := rootZone.LookupWildcard(rootQName, dns.TypeCNAME)
+	wCNAMEs, _, _ := rootZone.LookupWildcardOverlay(rootQName, dns.TypeCNAME, backupZone, qnameFold)
 	if len(wCNAMEs) == 0 {
 		return nil, false, "", nil
 	}

@@ -60,7 +60,7 @@ If an exact match returns no records, ShadowDNS removes one DNS label at a time 
 
 Unless [CNAME chain collapsing](cname-chain-collapsing.md) is on, a CNAME is followed only within the same zone, for at most 8 CNAME records. When the target is in another zone, the answer contains only the CNAME, even if ShadowDNS also serves that zone.
 
-ShadowDNS stores backup overrides (TXT, MX and SRV from the backup zone file) separately. An override replaces the root's entire record set for that name and type rather than merging with it. In query answers, overrides apply only to exact names: wildcard answers never use an override, and a CNAME is followed to the root's records.
+ShadowDNS stores backup overrides (TXT, MX and SRV from the backup zone file) separately. An override replaces the root's entire record set for that name and type rather than merging with it. A wildcard override answers for the names it covers, like any other wildcard. A CNAME is followed to the root's records.
 
 ### In-Bailiwick Rewrite
 
