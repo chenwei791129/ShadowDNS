@@ -13,7 +13,7 @@
 | `--metrics-addr` | `:9153` | 否 | Prometheus `/metrics` HTTP 監聽位址，空字串停用。 |
 | `--pprof-enable` | `false` | 否 | 在 metrics HTTP server 上開放 `/debug/pprof/` 端點，需要 `--metrics-addr` 非空。只在啟動時讀取，SIGHUP 不會改變其值。**只應在受信任網路或 loopback 綁定下啟用**：pprof 沒有驗證機制，會回傳 debugger 等級的 runtime 狀態，CPU/trace profile 端點還可被用來讓 process 停頓指定時長。 |
 | `--ecs-enable` | `false` | 否 | 啟用 RFC 7871 EDNS Client Subnet 處理。查詢中合法的 ECS option 會驅動 GeoIP view 選擇（僅 country/ASN 規則；IP/CIDR ACL 規則永遠以真實來源 IP 評估），回應會 echo ECS option 且 scope 等於 source prefix length。預設關閉：查詢中的 ECS option 一律忽略、回應不帶 ECS option，行為與 BIND 一致。只在啟動時讀取，SIGHUP 不會改變其值。 |
-| `--reload-verify` | `hash` | 否 | SIGHUP 偵測 zone 檔變更的方式：`hash`（預設，可安全搭配 `rsync -avc --inplace`）、`size`（只比對修改時間與檔案大小，不讀取內容）、`none`（一律完整重建）。`hash` 與 `size` 都不檢查透過 `$INCLUDE` 引入的檔案，見[重新載入](../operations/reloading.md#sighup-會更新什麼)。 |
+| `--reload-verify` | `hash` | 否 | SIGHUP 偵測 zone 檔變更的方式：`hash`（預設，可安全搭配 `rsync -avc --inplace`）、`size`（只比對修改時間與檔案大小，不讀取內容）、`none`（一律完整重建）。`hash` 與 `size` 也會檢查透過 `$INCLUDE` 引入的檔案。 |
 | `--dry-run` | `false` | 否 | 載入設定與 zone、輸出摘要後結束，不開啟 listener。 |
 | `--no-notify` | （未指定） | 否 | 停用整個 process 生命週期的 NOTIFY 發送。未指定時 NOTIFY 依 `named.conf` 的 `options.notify`（預設啟用）；指定時覆寫設定檔指令，且跨 SIGHUP reload 持續有效。 |
 | `--no-color` | `false` | 否 | 強制無色 log 輸出。同時尊重 [`NO_COLOR`](https://no-color.org) 環境變數；非 TTY 的 stderr 也會自動偵測並停用色彩。 |

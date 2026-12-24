@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"codeberg.org/miekg/dns"
+
 	"github.com/chenwei791129/ShadowDNS/internal/config"
 )
 
@@ -312,5 +314,101 @@ func TestBuildState_RollbackOnPartialFailure(t *testing.T) {
 	}
 	if prevState.RootZones["default"]["bad.com."] != prevBadZone {
 		t.Error("bad.com. zone pointer was modified in previous state by a failed rebuild (rollback violated)")
+	}
+}
+
+// A change confined to an $INCLUDE file must re-parse every zone that includes
+// it, directly or through another include, and no other zone (issue #86).
+func TestBuildState_IncludeChangeReparsesZone(t *testing.T) {
+	for _, mode := range []VerifyMode{VerifyModeHash, VerifyModeSize} {
+		t.Run(mode.String(), func(t *testing.T) {
+			dir := t.TempDir()
+			write := func(name, content string) string {
+				t.Helper()
+				path := filepath.Join(dir, name)
+				if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+					t.Fatal(err)
+				}
+				return path
+			}
+			soa := "@ 300 IN SOA ns1 admin 1 3600 900 604800 300\n"
+			leaf := write("leaf", "www 300 IN A 192.0.2.1\n")
+			write("middle", "$INCLUDE leaf\n")
+			cfg := singleViewConfig([]config.Zone{
+				{Name: "direct.example", File: write("direct", soa+"$include \""+leaf+"\";\n")},
+				{Name: "nested.example", File: write("nested", soa+"$INCLUDE middle\n")},
+				{Name: "plain.example", File: write("plain", soa)},
+			})
+			build := func(prev *ServerState) (ServerState, BuildSummary) {
+				t.Helper()
+				st, sum, err := BuildState(cfg, nil, nil, nil, nil, prev, mode, nil, nil, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return st, sum
+			}
+
+			first, _ := build(nil)
+			second, sum := build(&first)
+			if sum.Reused != 3 || sum.Reparsed != 0 {
+				t.Fatalf("nothing changed: got %+v, want 3 reused", sum)
+			}
+
+			// second reused its zones, so this also covers fingerprints carried
+			// over from an earlier build.
+			write("leaf", "www 300 IN A 192.0.2.100\n")
+			third, sum := build(&second)
+			if sum.Reused != 1 || sum.Reparsed != 2 {
+				t.Fatalf("leaf changed: got %+v, want 1 reused and 2 reparsed", sum)
+			}
+			for _, origin := range []string{"direct.example.", "nested.example."} {
+				rrs := third.RootZones["default"][origin].Lookup("www."+origin, dns.TypeA)
+				if len(rrs) != 1 || !strings.HasSuffix(rrs[0].String(), "192.0.2.100") {
+					t.Errorf("%s: got %v, want the new address", origin, rrs)
+				}
+			}
+
+			if err := os.Remove(leaf); err != nil {
+				t.Fatal(err)
+			}
+			if _, _, err := BuildState(cfg, nil, nil, nil, nil, &third, mode, nil, nil, nil); err == nil {
+				t.Error("removing an included file must fail the reload")
+			}
+		})
+	}
+}
+
+// A relative $INCLUDE follows the zone file. Moving a zone to another directory
+// with an identical zone file must load and track the include found there.
+func TestBuildState_IncludeFollowsMovedZoneFile(t *testing.T) {
+	dir := t.TempDir()
+	write := func(sub, name, content string) string {
+		t.Helper()
+		path := filepath.Join(dir, sub, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	config := func(sub, address string) *config.Config {
+		main := write(sub, "main", "@ 300 IN SOA ns1 admin 1 3600 900 604800 300\n$INCLUDE leaf\n")
+		write(sub, "leaf", "www 300 IN A "+address+"\n")
+		return singleViewConfig([]config.Zone{{Name: "example.com", File: main}})
+	}
+
+	first, _, err := BuildState(config("old", "192.0.2.1"), nil, nil, nil, nil, nil, VerifyModeHash, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, _, err := BuildState(config("new", "192.0.2.100"), nil, nil, nil, nil, &first, VerifyModeHash, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rrs := second.RootZones["default"]["example.com."].Lookup("www.example.com.", dns.TypeA)
+	if len(rrs) != 1 || !strings.HasSuffix(rrs[0].String(), "192.0.2.100") {
+		t.Errorf("got %v, want the address from the new directory", rrs)
 	}
 }

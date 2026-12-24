@@ -43,11 +43,8 @@ ShadowDNS 會忽略 reload 期間收到的 SIGHUP，不會排入佇列。若在�
 提供服務，並遞增 reload failure metric。Diagnostic 只會指出安全的 environment
 variable 名稱與 YAML path，不會印出 environment-derived value。
 
-!!! warning "偵測不到 `$INCLUDE` 檔案內的變更"
-    使用 `--reload-verify=hash`（預設）或 `size` 時，ShadowDNS 只檢查
-    `named.conf` 所列的 zone 檔。若只修改引入的檔案，reload 會成功，但仍會提供舊記錄。
-    請一併修改主要 zone 檔（例如 SOA serial），或使用
-    `--reload-verify=none`。
+Zone 檔或其中以 `$INCLUDE` 引入的任何檔案有變更時，該 zone 會重新解析。
+`--reload-verify` 決定偵測變更的方式，見 [CLI 參考](../reference/cli.md)。
 
 ## SIGHUP 不會更新什麼
 
