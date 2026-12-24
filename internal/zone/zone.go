@@ -33,6 +33,39 @@ type Zone struct {
 	SOA     *dns.SOA
 	Records map[string]*qtypeStore
 	Role    Role
+
+	// emptyNames tracks empty non-terminals (RFC 4592 §2.2.2). A name still
+	// exists if it later gains records, so we never need to remove it.
+	emptyNames map[string]struct{}
+}
+
+// Exists reports whether name exists in the zone: it has records, or a name below
+// it does. name must be in lookup-fold form.
+func (z *Zone) Exists(name string) bool {
+	if z.hasRecords(name) {
+		return true
+	}
+	_, ok := z.emptyNames[name]
+	return ok
+}
+
+// addEmptyNames records the names between owner and the zone origin.
+func (z *Zone) addEmptyNames(owner string) {
+	for {
+		off, end := dnsutil.NextLabel(owner, 0)
+		if end {
+			return
+		}
+		owner = owner[off:]
+		// The names above an existing name are already known.
+		if owner == z.Origin || !dnsutil.IsInZone(owner, z.Origin) || z.Exists(owner) {
+			return
+		}
+		if z.emptyNames == nil {
+			z.emptyNames = make(map[string]struct{})
+		}
+		z.emptyNames[owner] = struct{}{}
+	}
 }
 
 // qtypeStore holds the RRs at one owner, either inline (single qtype) or
@@ -97,6 +130,7 @@ func (z *Zone) AddRR(rr dns.RR) bool {
 	switch {
 	case !ok:
 		z.Records[key] = &qtypeStore{single: true, qtype: qtype, rrs: []dns.RR{rr}}
+		z.addEmptyNames(key)
 	case s.single && s.qtype == qtype:
 		if containsDuplicate(s.rrs, rr) {
 			stored = false
@@ -143,13 +177,12 @@ func containsDuplicate(rrs []dns.RR, rr dns.RR) bool {
 }
 
 // LookupWildcard attempts wildcard matching per RFC 4592 when exact lookup
-// fails. Starting from qname it strips the leftmost label and checks for a
-// wildcard owner "*.<parent>" at each level. If a wildcard owner exists, the
-// RRs stored at (wildcard, qtype) are returned with found=true (the slice may
-// be empty when the wildcard has no records of that qtype — a NODATA signal).
-// If an existing name (empty non-terminal) is encountered during traversal,
-// the search stops and returns found=false. The search stops when parent
-// equals the zone origin.
+// fails. A qname that exists is never covered by a wildcard. Otherwise it strips
+// the leftmost label and checks for a wildcard owner "*.<parent>" at each level.
+// If a wildcard owner exists, the RRs stored at (wildcard, qtype) are returned
+// with found=true (the slice may be empty when the wildcard has no records of
+// that qtype — a NODATA signal). The search ends with found=false at the first
+// parent that exists, at the latest at the zone origin.
 //
 // When qtype == 0, the return value is non-nil iff the wildcard owner exists
 // with at least one record of any qtype — used by HasWildcard as an existence
@@ -162,7 +195,10 @@ func containsDuplicate(rrs []dns.RR, rr dns.RR) bool {
 // The returned RRs still carry the wildcard owner name ("*." prefix); the
 // caller is responsible for rewriting the owner to the original qname.
 func (z *Zone) LookupWildcard(qname string, qtype uint16) ([]dns.RR, bool) {
-	rrs, _, found := z.LookupWildcardOverlay(qname, qtype, nil, "")
+	if z.Exists(qname) {
+		return nil, false
+	}
+	rrs, _, found := z.lookupWildcard(qname, qtype, nil, "", z.Exists)
 	return rrs, found
 }
 
@@ -171,7 +207,21 @@ func (z *Zone) LookupWildcard(qname string, qtype uint16) ([]dns.RR, bool) {
 // overlayQName is qname in the overlay's namespace, so both names start with the
 // same labels. A wildcard may exist in either zone. fromOverlay tells that the
 // records come from overlay.
+//
+// For backups, only a parent with records in z blocks a wildcard.
+// Backup files can name hosts absent from z. Unless their records qualify as
+// overrides, those hosts may rely on a root wildcard to avoid NXDOMAIN.
 func (z *Zone) LookupWildcardOverlay(qname string, qtype uint16, overlay *Zone, overlayQName string) (rrs []dns.RR, fromOverlay, found bool) {
+	return z.lookupWildcard(qname, qtype, overlay, overlayQName, z.hasRecords)
+}
+
+func (z *Zone) hasRecords(name string) bool {
+	_, ok := z.Records[name]
+	return ok
+}
+
+// lookupWildcard walks up from qname until blocks reports true for a parent.
+func (z *Zone) lookupWildcard(qname string, qtype uint16, overlay *Zone, overlayQName string, blocks func(name string) bool) (rrs []dns.RR, fromOverlay, found bool) {
 	if qname == z.Origin {
 		return nil, false, false
 	}
@@ -223,8 +273,7 @@ func (z *Zone) LookupWildcardOverlay(qname string, qtype uint16, overlay *Zone, 
 			return rrs, fromOverlay, true
 		}
 
-		// ENT blocker: if the parent name itself has records, stop.
-		if _, exists := z.Records[parent]; exists {
+		if blocks(parent) {
 			return nil, false, false
 		}
 
@@ -323,6 +372,23 @@ const MaxCNAMEDepth = 8
 // non-nil, the caller must use only the returned slice afterwards; dst and
 // the result share the underlying array.
 func (z *Zone) FollowCNAME(dst []dns.RR, initial []dns.RR, qtype uint16) []dns.RR {
+	return z.followCNAME(dst, initial, qtype, z.LookupWildcard)
+}
+
+// FollowCNAMEForBackup is FollowCNAME for an answer in a backup zone, with the
+// wildcard rules of LookupWildcardOverlay. z is the root zone.
+func (z *Zone) FollowCNAMEForBackup(initial []dns.RR, qtype uint16) []dns.RR {
+	return z.followCNAME(nil, initial, qtype, z.lookupWildcardForBackup)
+}
+
+func (z *Zone) lookupWildcardForBackup(qname string, qtype uint16) ([]dns.RR, bool) {
+	rrs, _, found := z.LookupWildcardOverlay(qname, qtype, nil, "")
+	return rrs, found
+}
+
+type wildcardLookup func(qname string, qtype uint16) ([]dns.RR, bool)
+
+func (z *Zone) followCNAME(dst []dns.RR, initial []dns.RR, qtype uint16, lookupWildcard wildcardLookup) []dns.RR {
 	answer := dst
 	if answer == nil {
 		answer = make([]dns.RR, 0, MaxCNAMEDepth+1)
@@ -350,13 +416,13 @@ func (z *Zone) FollowCNAME(dst []dns.RR, initial []dns.RR, qtype uint16) []dns.R
 			continue
 		}
 
-		wRRs, wFound := z.LookupWildcard(target, qtype)
+		wRRs, wFound := lookupWildcard(target, qtype)
 		if wFound && len(wRRs) > 0 {
 			answer = append(answer, copyWithOwner(wRRs, target)...)
 			break
 		}
 
-		if wCNAMEs, _ := z.LookupWildcard(target, dns.TypeCNAME); len(wCNAMEs) > 0 {
+		if wCNAMEs, _ := lookupWildcard(target, dns.TypeCNAME); len(wCNAMEs) > 0 {
 			answer = append(answer, copyWithOwner(wCNAMEs, target)...)
 			continue
 		}

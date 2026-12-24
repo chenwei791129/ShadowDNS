@@ -145,7 +145,7 @@ func followOverrideCNAME(cname *dns.CNAME, qtype uint16, backupOrigin, backupOri
 	if toRoot == nil {
 		return answer, nil
 	}
-	kept, withheld := FilterBackupRRs(rootZone.FollowCNAME(nil, toRoot, qtype)[len(toRoot):])
+	kept, withheld := FilterBackupRRs(rootZone.FollowCNAMEForBackup(toRoot, qtype)[len(toRoot):])
 	for _, rr := range kept {
 		answer = append(answer, RewriteRR(rr, rootZone.Origin, backupOriginalCase, rewriteRDATALabels))
 	}
@@ -160,7 +160,7 @@ func collapseOverrideCNAME(cname *dns.CNAME, qname string, qtype uint16, backupO
 	case loops:
 		return nil, true, nil
 	case toRoot != nil:
-		return collapseBackupResult(rootZone.CollapseCNAME(toRoot, qtype), qname, rootZone, backupOriginalCase, rewriteRDATALabels)
+		return collapseBackupResult(rootZone.CollapseCNAMEForBackup(toRoot, qtype), qname, rootZone, backupOriginalCase, rewriteRDATALabels)
 	}
 	tail := chain[len(chain)-1].Clone()
 	tail.Header().Name = qname
@@ -340,7 +340,7 @@ func collapseChainAt(qname string, qtype uint16, backupOrigin, backupOriginalCas
 	if len(initial) == 0 {
 		return nil, false, nil
 	}
-	return collapseBackupResult(rootZone.CollapseCNAME(initial, qtype), qname, rootZone, backupOriginalCase, rewriteRDATALabels)
+	return collapseBackupResult(rootZone.CollapseCNAMEForBackup(initial, qtype), qname, rootZone, backupOriginalCase, rewriteRDATALabels)
 }
 
 // ResolveWildcardCollapse mirrors ResolveWildcard under the unified collapse
@@ -380,7 +380,7 @@ func ResolveWildcardCollapse(qname string, qtype uint16, backupOrigin, backupOri
 	if len(wCNAMEs) == 0 {
 		return nil, false, "", nil
 	}
-	rrs, nodata, withheld := collapseBackupResult(rootZone.CollapseCNAME(wCNAMEs, qtype), qname, rootZone, backupOriginalCase, rewriteRDATALabels)
+	rrs, nodata, withheld := collapseBackupResult(rootZone.CollapseCNAMEForBackup(wCNAMEs, qtype), qname, rootZone, backupOriginalCase, rewriteRDATALabels)
 	return rrs, nodata, wCNAMEs[0].Header().Name, withheld
 }
 
@@ -441,7 +441,7 @@ func collapseBackupResult(res zone.CollapseResult, qname string, rootZone *zone.
 func finalizeBackupRRs(rootRRs []dns.RR, qtype uint16, rootZone *zone.Zone, backupOriginalCase string, rewriteRDATALabels bool) ([]dns.RR, []WithheldRecord) {
 	if len(rootRRs) > 0 && qtype != dns.TypeCNAME {
 		if _, ok := rootRRs[len(rootRRs)-1].(*dns.CNAME); ok {
-			rootRRs = rootZone.FollowCNAME(nil, rootRRs, qtype)
+			rootRRs = rootZone.FollowCNAMEForBackup(rootRRs, qtype)
 		}
 	}
 	kept, withheld := FilterBackupRRs(rootRRs)

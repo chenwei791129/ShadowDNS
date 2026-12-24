@@ -133,6 +133,8 @@ func filterBackupRecords(z *Zone, logger *zap.Logger) {
 		}
 	}
 
+	z.emptyNames = nil // only used for zones served from their own data
+
 	if len(dropped) > 0 {
 		logger.Info("backup-override zone: drop summary",
 			zap.String("zone", z.Origin),

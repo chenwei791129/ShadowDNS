@@ -790,8 +790,8 @@ func (s *Server) negativeReply(
 			rcode = dns.RcodeSuccess // NODATA
 		}
 	} else {
-		// For root: check if any record exists at qname under any type.
-		if _, exists := rootZone.Records[qname]; exists {
+		// For root: check if qname exists, with records or as an empty non-terminal.
+		if rootZone.Exists(qname) {
 			rcode = dns.RcodeSuccess // NODATA
 		} else if rootZone.HasWildcard(qname) {
 			rcode = dns.RcodeSuccess // Wildcard NODATA

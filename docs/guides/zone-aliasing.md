@@ -26,7 +26,7 @@ Client query
      |   in-memory zone tree (map[ownerName][]RR), O(1) per owner name.
      |   On no exact hit, attempts wildcard matching: strips labels
      |   left to right, level by level, until a `*.<parent>` entry
-     |   is found, or a name with records of its own blocks it.
+     |   is found, or an existing name blocks it (see below).
      |
      v
 [ In-Bailiwick Rewrite ]
@@ -56,7 +56,11 @@ At query time, the resolver performs a **longest-suffix match** against the alia
 
 Zone data is stored as `map[viewName]map[zoneName]*Zone`, with each `Zone` holding a `map[ownerName][]dns.RR`. All structures are read-only after startup, so the read path requires no locking.
 
-If an exact match returns no records, ShadowDNS removes one DNS label at a time and checks the map for `*.<parent>`. The search stops at the zone origin or a parent name with records of its own. The queried name itself does not block a wildcard, even when it has records of other types. Unlike RFC 4592, a name that exists only because it has descendants does not block a wildcard. ShadowDNS supports CNAME wildcard synthesis and rewrites the owner name in the response.
+If an exact match returns no records, ShadowDNS removes one DNS label at a time and checks the map for `*.<parent>`. In zones served from their own data it follows RFC 4592: a queried name that exists gets no wildcard answer, and the search stops at the first parent that exists. A name exists if it or any name below it has records of any type.
+
+Backup zones deliberately use a looser rule: only a parent with records of its own in the root zone blocks a wildcard. Backup zone files often list hostnames missing from the root zone. ShadowDNS keeps only backup overrides, so many of these names rely on a root zone wildcard to avoid NXDOMAIN. A secondary that receives the backup zone by AXFR may return NXDOMAIN or NODATA where ShadowDNS gives a wildcard answer.
+
+ShadowDNS supports CNAME wildcard synthesis and rewrites the owner name in the response.
 
 Unless [CNAME chain collapsing](cname-chain-collapsing.md) is on, a CNAME is followed only within the same zone, for at most 8 CNAME records. When the target is in another zone, the answer contains only the CNAME, even if ShadowDNS also serves that zone.
 
