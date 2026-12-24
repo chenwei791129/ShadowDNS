@@ -24,7 +24,7 @@ Client query
      |   尋找符合的 owner entry，每個 owner name O(1) 查詢。
      |   無精確命中時，嘗試 wildcard 比對：由左而右逐層剝除
      |   label，直到找到 `*.<parent>` entry，或被已存在的名稱
-     |   阻擋。
+     |   阻擋（見下文）。
      |
      v
 [ In-Bailiwick Rewrite ]
@@ -53,15 +53,19 @@ Response sent to client
 
 Zone 資料以 `map[viewName]map[zoneName]*Zone` 儲存，每個 `Zone` 持有 `map[ownerName][]dns.RR`。所有結構在啟動後唯讀，讀取路徑不需要任何鎖。
 
-依 RFC 4592，ShadowDNS 只在查詢名稱不存在時才會搜尋 wildcard。只要名稱本身或其下層的任何名稱有任一類型的紀錄，該名稱就算存在；在備援 zone 中，覆寫紀錄也算在內。ShadowDNS 會逐一移除 DNS label，查找 `*.<parent>`，直到遇到第一個存在的上層名稱為止。ShadowDNS 支援 CNAME wildcard 合成，並會改寫回應中的 owner name。
+精確比對找不到紀錄時，ShadowDNS 會從查詢名稱逐一移除 DNS label，並在 map 中查找 `*.<parent>`。以自身資料提供服務的 zone 遵循 RFC 4592：查詢名稱若已存在，就不會得到 wildcard 答案；搜尋遇到第一個存在的上層名稱就會停止。名稱本身或其下層名稱只要有任何類型的紀錄，就算存在。
+
+備援 zone 刻意採用較寬鬆的規則：只有在 root zone 中本身有紀錄的上層名稱才會阻擋 wildcard。備援 zone 檔常列出 root zone 沒有的主機名稱。ShadowDNS 只保留備援 zone 的覆寫紀錄，因此其中許多名稱得靠 root zone 的 wildcard 才能避免 NXDOMAIN。透過 AXFR 取得備援 zone 的 secondary，可能在 ShadowDNS 給出 wildcard 答案時回應 NXDOMAIN 或 NODATA。
+
+ShadowDNS 支援 CNAME wildcard 合成，並會改寫回應中的 owner name。
 
 除非啟用 [CNAME 鏈收合](cname-chain-collapsing.md)，否則 ShadowDNS 只在同一個 zone 內追蹤 CNAME，最多 8 筆。若目標位於其他 zone，即使該 zone 也由 ShadowDNS 服務，回應仍只包含 CNAME。
 
-ShadowDNS 會另外儲存備援 zone 檔提供的覆寫紀錄（TXT、MX、SRV）。覆寫紀錄會取代 root 中名稱與類型相同的整組紀錄，不會與其合併。Wildcard 覆寫紀錄與其他 wildcard 一樣，會用來回應它涵蓋的名稱。追蹤 CNAME 時只使用 root 的紀錄。
+ShadowDNS 會另外儲存備援 zone 檔提供的覆寫紀錄。TXT、MX、SRV 覆寫會取代 root 中名稱與類型相同的整組紀錄，wildcard 名稱也適用。只有非 wildcard 名稱中含有以 `_` 開頭的 label 時（例如 `selector._domainkey`），備援 zone 才能提供 CNAME。查詢與 AXFR 都會以這筆 CNAME 取代 root 在該名稱的所有紀錄。追蹤備援 zone 的 CNAME 時，ShadowDNS 會先檢查 zone 內的目標是否另有 CNAME 覆寫，沒有才接著查 root zone。
 
 ### In-Bailiwick Rewrite
 
-改寫規則刻意保守：
+以下規則適用於從 root zone 繼承的紀錄；覆寫紀錄則依原樣回應。規則刻意保守：
 
 | 對象 | 改寫行為 |
 |------|----------|
@@ -77,7 +81,7 @@ ShadowDNS 會另外儲存備援 zone 檔提供的覆寫紀錄（TXT、MX、SRV�
 
 ### 未涵蓋名稱型 record type 的扣留
 
-RDATA 帶有網域名稱、但**不在**涵蓋清單內的 record type（例如 `RRSIG`、`NSEC` 等 DNSSEC 紀錄，或早期的 mailbox 類型），永遠不會出現在備援 zone 的回應中：若直接送出，owner name 已改寫成備援網域、RDATA 卻仍留著 root domain —— 正好洩漏 alias 機制要隱藏的來源。此時該筆紀錄會被**扣留**（withheld）：該名稱與類型的查詢得到空的 NODATA 回應（不是 NXDOMAIN，也不是 SERVFAIL），日誌記下一筆含 record type 與 owner name 的 warning，zone 內其他紀錄照常服務。「是否帶有網域名稱」由 record type 的 RDATA metadata 推導而來，因此這層保護是 fail-closed —— 未來任何名稱型 record type 在明確加入涵蓋清單之前，預設一律扣留。同一規則也適用於合成的 alias zone transfer（AXFR）；注意當某名稱在 root zone 只透過被扣留的 record type 存在時，轉送出去的 zone 會完全省略該名稱，因此 secondary 對它回應 NXDOMAIN，而 ShadowDNS 自身回應 NODATA。
+RDATA 帶有網域名稱、但**不在**涵蓋清單內的 record type（例如 `RRSIG`、`NSEC` 等 DNSSEC 紀錄，或早期的 mailbox 類型），永遠不會出現在備援 zone 的回應中：若直接送出，owner name 已改寫成備援網域、RDATA 卻仍留著 root domain —— 正好洩漏 alias 機制要隱藏的來源。此時該筆紀錄會被**扣留**（withheld）：該名稱與類型的查詢得到空的 NODATA 回應（不是 NXDOMAIN，也不是 SERVFAIL），日誌記下一筆含 record type 與 owner name 的 warning，zone 內其他紀錄照常服務。「是否帶有網域名稱」由 record type 的 RDATA metadata 推導而來，因此這層保護是 fail-closed —— 未來任何名稱型 record type 在明確加入涵蓋清單之前，預設一律扣留。同一規則也適用於合成的 alias zone transfer（AXFR）；注意當某名稱在 root zone 只透過被扣留的 record type 存在，且沒有備援覆寫紀錄時，轉送出去的 zone 會完全省略該名稱，因此 secondary 對它回應 NXDOMAIN，而 ShadowDNS 自身回應 NODATA。
 
 ## SOA 繼承與 zone transfer
 
@@ -88,8 +92,7 @@ RDATA 帶有網域名稱、但**不在**涵蓋清單內的 record type（例如 
 - NOTIFY 的目標位址**只取自同一 zone 內的 A 與 AAAA 紀錄**。沒有這類紀錄的 name server 會被跳過，並記錄 DEBUG。失敗時於 1、2、4 秒後重試，總時間最多 10 秒。
 
 !!! warning "已知的 AXFR 限制"
-    - SOA 以外的所有紀錄都放在同一個 DNS message 中，超過 64 KiB 時（約 2,000 筆短名稱的 A 紀錄）傳送會失敗，日誌會出現 `AXFR stream error`。
-    - 若 root 中沒有與備援覆寫紀錄同名、同類型的紀錄，查詢仍會取得該筆覆寫紀錄，但傳送內容不會包含它。
+    - 若 root zone 有 CNAME，查詢仍會取得同名的 TXT、MX、SRV 覆寫紀錄，但 AXFR 會略過這些紀錄，因為 CNAME 不能與其他同名紀錄並存。ShadowDNS 會依名稱和類型分組，每略過一組就記錄一筆 WARN。
 
 ## 設定範例
 

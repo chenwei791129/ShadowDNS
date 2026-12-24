@@ -50,8 +50,8 @@ func (h dropHistogram) MarshalLogObject(enc zapcore.ObjectEncoder) error {
 }
 
 // Classify assigns z.Role based on whether z.Origin appears as a backup in aliases.
-// For RoleBackupOverride, it also strips records of types other than TXT/MX/SRV
-// from z.Records and emits a DEBUG entry per discarded record plus one INFO
+// For RoleBackupOverride, it also strips records a backup zone cannot override
+// (see dnsutil.Overridable) from z.Records and emits a DEBUG entry per discarded record plus one INFO
 // summary per zone (see filterBackupRecords).
 //
 // Modifies z in place; returns z for chaining convenience.
@@ -65,7 +65,7 @@ func Classify(z *Zone, aliases config.AliasMap, logger *zap.Logger) *Zone {
 	return z
 }
 
-// filterBackupRecords removes records of types other than TXT/MX/SRV from the
+// filterBackupRecords removes records a backup zone cannot override from the
 // zone. SOA is always among the discarded types, so z.SOA is cleared
 // unconditionally.
 //
@@ -110,7 +110,7 @@ func filterBackupRecords(z *Zone, logger *zap.Logger) {
 
 	for owner, s := range z.Records {
 		if s.single {
-			if dnsutil.OverridableTypes[s.qtype] {
+			if dnsutil.Overridable(owner, s.qtype) {
 				continue
 			}
 			for _, rr := range s.rrs {
@@ -120,7 +120,7 @@ func filterBackupRecords(z *Zone, logger *zap.Logger) {
 			continue
 		}
 		for rrtype, rrs := range s.sub {
-			if dnsutil.OverridableTypes[rrtype] {
+			if dnsutil.Overridable(owner, rrtype) {
 				continue
 			}
 			for _, rr := range rrs {
@@ -133,10 +133,7 @@ func filterBackupRecords(z *Zone, logger *zap.Logger) {
 		}
 	}
 
-	z.emptyNames = nil
-	for owner := range z.Records {
-		z.addEmptyNames(owner)
-	}
+	z.emptyNames = nil // only used for zones served from their own data
 
 	if len(dropped) > 0 {
 		logger.Info("backup-override zone: drop summary",

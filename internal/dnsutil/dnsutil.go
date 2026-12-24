@@ -16,6 +16,18 @@ var OverridableTypes = map[uint16]bool{
 	dns.TypeSRV: true,
 }
 
+// Overridable reports whether a backup zone may override the root's records of
+// rrtype at owner, which must be in lookup-fold form.
+//
+// Certificate validation CNAMEs are domain-specific. Loading ordinary host
+// CNAMEs too would defeat the memory savings of aliasing.
+func Overridable(owner string, rrtype uint16) bool {
+	if rrtype == dns.TypeCNAME {
+		return !strings.HasPrefix(owner, "*.") && (strings.HasPrefix(owner, "_") || strings.Contains(owner, "._"))
+	}
+	return OverridableTypes[rrtype]
+}
+
 // Canonicalize returns the FQDN form of a DNS name (with trailing dot), preserving
 // the original case of every label byte-for-byte. It only normalizes the trailing
 // dot. Empty input returns "".

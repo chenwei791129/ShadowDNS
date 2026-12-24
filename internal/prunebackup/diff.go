@@ -19,6 +19,12 @@ var overridableTypes = map[uint16]bool{
 	dns.TypeSRV: true,
 }
 
+// overridable reports whether a backup zone may override rtype at owner. For CNAME
+// it asks dnsutil, which decides by name.
+func overridable(owner string, rtype uint16) bool {
+	return overridableTypes[rtype] || rtype == dns.TypeCNAME && dnsutil.Overridable(owner, rtype)
+}
+
 // rrsetKey identifies one RRSet by canonical owner + rtype. Class is always
 // IN across this codebase, so it is omitted from the key.
 type rrsetKey struct {
@@ -54,7 +60,7 @@ const (
 
 // classifyWithoutRoot is the type-only prune decision. SOA and apex NS
 // retain because they are RFC 1035 mandated zone-file infrastructure;
-// overridable types (TXT/MX/SRV) retain because byte-equality against
+// overridable records retain because byte-equality against
 // root cannot be evaluated without a root zone. Everything else deletes.
 // owner and origin MUST be lookup-folded.
 func classifyWithoutRoot(owner string, rtype uint16, origin string) decision {
@@ -64,7 +70,7 @@ func classifyWithoutRoot(owner string, rtype uint16, origin string) decision {
 	if rtype == dns.TypeNS && owner == origin {
 		return decisionRetain
 	}
-	if !overridableTypes[rtype] {
+	if !overridable(owner, rtype) {
 		return decisionDelete
 	}
 	return decisionRetain
@@ -80,7 +86,7 @@ func classify(backupRRSet, rootRRSet []dns.RR, owner string, rtype uint16, origi
 	// d == decisionRetain. For overridable types the byte-equality check
 	// against root may flip retain to delete. SOA and apex NS are not
 	// overridable, so they fall straight through to retain.
-	if overridableTypes[rtype] && rrsetEqual(backupRRSet, rootRRSet) {
+	if overridable(owner, rtype) && rrsetEqual(backupRRSet, rootRRSet) && !targetsZone(backupRRSet, origin) {
 		return decisionDelete
 	}
 	return decisionRetain
@@ -109,4 +115,14 @@ func canonicalRDataList(rrs []dns.RR) []string {
 		out = append(out, rr.Data().String())
 	}
 	return out
+}
+
+// targetsZone reports whether an RRSet has a CNAME to a name in the backup zone.
+// The server follows such a target through the backup zone's overrides if the CNAME
+// is an override, but not if the same CNAME comes from the root zone.
+func targetsZone(rrs []dns.RR, origin string) bool {
+	return slices.ContainsFunc(rrs, func(rr dns.RR) bool {
+		cname, ok := rr.(*dns.CNAME)
+		return ok && dnsutil.IsInZone(dnsutil.LookupKey(cname.Target), origin)
+	})
 }

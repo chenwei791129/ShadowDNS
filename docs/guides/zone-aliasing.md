@@ -26,7 +26,7 @@ Client query
      |   in-memory zone tree (map[ownerName][]RR), O(1) per owner name.
      |   On no exact hit, attempts wildcard matching: strips labels
      |   left to right, level by level, until a `*.<parent>` entry
-     |   is found, or an existing name blocks it.
+     |   is found, or an existing name blocks it (see below).
      |
      v
 [ In-Bailiwick Rewrite ]
@@ -56,15 +56,19 @@ At query time, the resolver performs a **longest-suffix match** against the alia
 
 Zone data is stored as `map[viewName]map[zoneName]*Zone`, with each `Zone` holding a `map[ownerName][]dns.RR`. All structures are read-only after startup, so the read path requires no locking.
 
-ShadowDNS looks for a wildcard only if the queried name does not exist (RFC 4592). A name exists if it or any of its descendants has records of any type, including backup overrides in a backup zone. ShadowDNS removes one DNS label at a time and checks `*.<parent>`, stopping at the first parent that exists. ShadowDNS supports CNAME wildcard synthesis and rewrites the owner name in the response.
+If an exact match returns no records, ShadowDNS removes one DNS label at a time and checks the map for `*.<parent>`. In zones served from their own data it follows RFC 4592: a queried name that exists gets no wildcard answer, and the search stops at the first parent that exists. A name exists if it or any name below it has records of any type.
+
+Backup zones deliberately use a looser rule: only a parent with records of its own in the root zone blocks a wildcard. Backup zone files often list hostnames missing from the root zone. ShadowDNS keeps only backup overrides, so many of these names rely on a root zone wildcard to avoid NXDOMAIN. A secondary that receives the backup zone by AXFR may return NXDOMAIN or NODATA where ShadowDNS gives a wildcard answer.
+
+ShadowDNS supports CNAME wildcard synthesis and rewrites the owner name in the response.
 
 Unless [CNAME chain collapsing](cname-chain-collapsing.md) is on, a CNAME is followed only within the same zone, for at most 8 CNAME records. When the target is in another zone, the answer contains only the CNAME, even if ShadowDNS also serves that zone.
 
-ShadowDNS stores backup overrides (TXT, MX and SRV from the backup zone file) separately. An override replaces the root's entire record set for that name and type rather than merging with it. A wildcard override answers for the names it covers, like any other wildcard. A CNAME is followed to the root's records.
+ShadowDNS stores overrides from the backup zone file separately. TXT, MX and SRV overrides replace the root's entire record set for the same name and type, including at wildcard names. A backup CNAME is allowed only at a non-wildcard name with a label starting with `_`, such as `selector._domainkey`. It replaces all root records at that name in both queries and AXFR. When following a backup CNAME, ShadowDNS checks each in-zone target for another CNAME override before continuing in the root zone.
 
 ### In-Bailiwick Rewrite
 
-The rewrite rules are deliberately conservative:
+These rules apply to records inherited from the root zone; overrides are answered as written. They are deliberately conservative:
 
 | Target | Rewrite behavior |
 |------|----------|
@@ -80,7 +84,7 @@ The **covered record types** — those whose RDATA name fields are rewritten —
 
 ### Withholding of Uncovered Name-Bearing Types
 
-A record type that carries a domain name in its RDATA but is **not** in the covered list (for example DNSSEC records such as `RRSIG` or `NSEC`, or the legacy mailbox types) is never emitted in a backup-zone answer: emitting it would expose the root domain in the RDATA while the owner name already says backup — leaking the very origin the alias is meant to hide. Instead, the record is **withheld**: the query gets an empty NODATA answer for that name and type (never NXDOMAIN, never SERVFAIL), a warning naming the withheld record type and owner is logged, and all other records in the zone are served normally. Whether a type is name-bearing is derived from the record type's RDATA metadata, so the protection is fail-closed — any future name-bearing type is withheld by default until it is explicitly added to the covered list. The same rule applies to synthesized alias zone transfers (AXFR); note that when a name exists in the root zone only through withheld record types, the transferred zone omits that name entirely, so a secondary answers NXDOMAIN for it while ShadowDNS itself answers NODATA.
+A record type that carries a domain name in its RDATA but is **not** in the covered list (for example DNSSEC records such as `RRSIG` or `NSEC`, or the legacy mailbox types) is never emitted in a backup-zone answer: emitting it would expose the root domain in the RDATA while the owner name already says backup — leaking the very origin the alias is meant to hide. Instead, the record is **withheld**: the query gets an empty NODATA answer for that name and type (never NXDOMAIN, never SERVFAIL), a warning naming the withheld record type and owner is logged, and all other records in the zone are served normally. Whether a type is name-bearing is derived from the record type's RDATA metadata, so the protection is fail-closed — any future name-bearing type is withheld by default until it is explicitly added to the covered list. The same rule applies to synthesized alias zone transfers (AXFR); note that when a name exists in the root zone only through withheld record types and has no backup override, the transferred zone omits that name entirely, so a secondary answers NXDOMAIN for it while ShadowDNS itself answers NODATA.
 
 ## SOA Inheritance and Zone Transfers
 
@@ -91,8 +95,7 @@ A record type that carries a domain name in its RDATA but is **not** in the cove
 - NOTIFY target addresses come **only from A and AAAA records in the same zone**. A name server without one is skipped with a DEBUG log. Failed messages are retried after 1, 2 and 4 seconds, up to 10 seconds in total.
 
 !!! warning "Known AXFR limitations"
-    - All records other than the SOA are sent in one DNS message, so the transfer fails when they exceed 64 KiB (roughly 2,000 short A records). The log shows `AXFR stream error`.
-    - If the root has no record with the same name and type as a backup override, the override appears in query answers but not in the transfer.
+    - If the root zone has a CNAME, TXT, MX and SRV overrides at that name appear in query answers but not in AXFR. A CNAME cannot coexist with other records at the same name. ShadowDNS logs one WARN per omitted name and type.
 
 ## Configuration Example
 

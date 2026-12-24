@@ -2,9 +2,10 @@ package config
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 
 	"go.uber.org/zap"
@@ -52,12 +53,16 @@ type Config struct {
 	// match-clients are resolved against this registry after all files load.
 	ACLs map[string][]Element
 
+	aclSources map[string]string // "file:line" of each ACLs entry, for errors
+
 	// QueryLogDisabledReason is a human-readable string explaining why query
 	// logging is disabled. It is non-empty only when a logging{} block was
 	// present in the named.conf but resulted in a disabled state (i.e.
 	// QueryLog == nil because of a specific disable condition). When QueryLog
 	// is nil and QueryLogDisabledReason is empty, no logging{} block was found.
 	QueryLogDisabledReason string
+
+	loggingSource string // "file:line" of the logging{} block in effect
 
 	// topLevelZones accumulates zones declared outside any view block during
 	// loadFile, in declaration order across all included files. It is a
@@ -270,7 +275,7 @@ func LoadNamedConf(path string, logger *zap.Logger) (*Config, error) {
 		logger = zap.NewNop()
 	}
 
-	cfg := &Config{Path: path, ACLs: make(map[string][]Element)}
+	cfg := &Config{Path: path, ACLs: make(map[string][]Element), aclSources: make(map[string]string)}
 
 	// Seed loadFile with an empty active-include set; it threads this set through
 	// the recursive include walk to detect cycles (see loadFile's doc comment).
@@ -279,10 +284,10 @@ func LoadNamedConf(path string, logger *zap.Logger) (*Config, error) {
 	}
 
 	// Resolve named-acl references now that every file (and therefore every acl
-	// definition) has been loaded. Undefined and cyclic references are dropped
-	// fail-closed with a WARN; defined references gain a pointer to their target
-	// element list so the query hot path does no map lookups.
-	cfg.resolveACLReferences(logger)
+	// definition) has been loaded.
+	if err := cfg.resolveACLReferences(logger); err != nil {
+		return nil, err
+	}
 
 	// Resolve top-level zones: reject mixing with explicit views, otherwise
 	// synthesize the implicit _default view. This must run before
@@ -295,6 +300,12 @@ func LoadNamedConf(path string, logger *zap.Logger) (*Config, error) {
 	// any in a file included after the zones) has been applied. All zones —
 	// in-view and the folded top-level ones — live under cfg.Views at this point.
 	cfg.resolveZoneFilePaths()
+
+	// The same goes for the query log, which stays relative to the working
+	// directory without one, as in BIND.
+	if ql := cfg.QueryLog; ql != nil && cfg.Options.Directory != "" && !filepath.IsAbs(ql.FilePath) {
+		ql.FilePath = filepath.Join(cfg.Options.Directory, ql.FilePath)
+	}
 
 	// Warn when a non-last view uses `any` (subsequent views would be unreachable).
 	warnShadowedViews(cfg.Views, logger)
@@ -534,20 +545,23 @@ func loadFile(path string, cfg *Config, logger *zap.Logger, activeIncludes map[s
 			// logging { ... }; — parse and extract query log configuration.
 			// Re-derive the byte offset of the "logging" keyword start.
 			logOffset := lx.pos - len("logging")
-			qlCfg, endOff, disabledReason, lErr := ParseLogging(data, logOffset, path, cfg.Options, logger)
+			qlCfg, endOff, disabledReason, lErr := ParseLogging(data, logOffset, path, logger)
 			if lErr != nil {
 				return lErr
 			}
-			if cfg.Path == path {
-				// Only apply logging config from the root named.conf.
-				cfg.QueryLog = qlCfg
-				// Propagate the disabled reason so that --dry-run can report WHY
-				// query logging is disabled even when no QueryLog config is set.
-				cfg.QueryLogDisabledReason = disabledReason
+			// BIND refuses a second logging{} block. The last one wins here, as
+			// for options{} and acl: a file from before included blocks were
+			// honored may still hold a copy.
+			source := fmt.Sprintf("%s:%d", path, tok.line)
+			if cfg.loggingSource != "" {
+				logger.Sugar().Warnw("duplicate logging block; the last one takes effect",
+					"ignored", cfg.loggingSource, "effective", source)
 			}
-			// logging{} in included files is parsed (for syntax checking and
-			// lexer advancement) but its config AND disabled reason are
-			// intentionally discarded — only the root named.conf is honored.
+			cfg.loggingSource = source
+			cfg.QueryLog = qlCfg
+			// Propagate the disabled reason so that --dry-run can report WHY
+			// query logging is disabled even when no QueryLog config is set.
+			cfg.QueryLogDisabledReason = disabledReason
 			// Advance the outer lexer past the logging block using the offset
 			// returned by ParseLogging (same pattern as ParseOptions).
 			lx.pos = endOff
@@ -620,8 +634,7 @@ func parseView(lx *lexer, path string, logger *zap.Logger) (View, error) {
 				lx.next()
 			}
 			// Named-acl references, `!` negation, and nested groups are now
-			// parsed into elements. Undefined references are dropped fail-closed
-			// (with a WARN) at the build-phase resolve step, not here.
+			// parsed into elements. References are resolved after all files load.
 			rules, err := ParseMatchClients(body, path, startLine)
 			if err != nil {
 				return View{}, err
@@ -785,14 +798,15 @@ func warnShadowedViews(views []View, logger *zap.Logger) {
 	}
 }
 
-// viewHasAny reports whether a view's MatchClients list contains a top-level,
-// non-negated `any` element (the shadowing heuristic: such a view accepts every
-// client, so any later view is unreachable). It intentionally inspects only the
+// viewHasAny reports whether a view's MatchClients list contains a top-level `any`
+// element (the shadowing heuristic: such a view accepts every client, so any later
+// view is unreachable). The first `any` or `none` decides, because nothing after it
+// is reached. It intentionally inspects only the
 // top level — references and nested groups are not unwound for this warning.
 func viewHasAny(v View) bool {
 	for _, el := range v.MatchClients {
-		if el.Kind == ElemAny && !el.Negated {
-			return true
+		if el.Kind == ElemAny {
+			return !el.Negated
 		}
 	}
 	return false
@@ -842,141 +856,91 @@ func parseACL(lx *lexer, cfg *Config, path string, logger *zap.Logger) error {
 			"acl", name, "line", nameTok.line, "file", path)
 	}
 	cfg.ACLs[name] = elems
+	cfg.aclSources[name] = fmt.Sprintf("%s:%d", path, nameTok.line)
 	return nil
 }
 
-// resolveACLReferences resolves every named-acl reference (in acl bodies and in
-// view match-clients) to its target element list, after all files have loaded.
-// Undefined names are dropped (fail-closed, WARN); reference cycles are broken
-// (WARN); defined references gain a Sub pointer so the query hot path does no
-// map lookups.
-func (cfg *Config) resolveACLReferences(logger *zap.Logger) {
-	r := &aclResolver{registry: cfg.ACLs, state: make(map[string]int8, len(cfg.ACLs)), logger: logger}
-	// Resolve in sorted name order so the edge cut to break a reference cycle is
-	// deterministic — map iteration order would otherwise vary the resolved
-	// structure (and its WARN logs) run-to-run for the same named.conf.
-	names := make([]string, 0, len(cfg.ACLs))
-	for name := range cfg.ACLs {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
-		r.resolveACL(name)
-	}
+// resolveACLReferences resolves every named-acl reference in view match-clients,
+// and in the acls they use, to its target element list, so that the query hot
+// path does no map lookups. It runs after all files have loaded, because an acl
+// may be defined after its use.
+//
+// As in BIND, a view that uses an undefined acl or a reference cycle is an error:
+// skipping the rule could change who sees the view. An acl no view uses cannot do
+// that, so a broken one only logs a WARN.
+func (cfg *Config) resolveACLReferences(logger *zap.Logger) error {
+	r := &aclResolver{registry: cfg.ACLs, sources: cfg.aclSources, state: make(map[string]aclState, len(cfg.ACLs))}
 	for i := range cfg.Views {
-		cfg.Views[i].MatchClients = r.resolveList(cfg.Views[i].MatchClients, cfg.Views[i].Name)
+		v := &cfg.Views[i]
+		elems, err := r.resolveList(v.MatchClients, fmt.Sprintf("%s:%d: view %q", v.Source, v.Line, v.Name))
+		if err != nil {
+			return err
+		}
+		v.MatchClients = elems
 	}
+	// Sorted so that the WARN logs come in the same order on every run.
+	for _, name := range slices.Sorted(maps.Keys(cfg.ACLs)) {
+		if _, err := r.resolveACL(name, ""); err != nil {
+			logger.Sugar().Warnw("acl has a broken reference; loading fails if a view uses it",
+				"acl", name, "error", err.Error())
+		}
+	}
+	return nil
 }
 
-// aclResolver drives reference resolution with cycle detection.
+type aclState int8
+
+const (
+	aclUnresolved aclState = iota
+	aclResolving           // on the current reference path
+	aclResolved
+)
+
 type aclResolver struct {
 	registry map[string][]Element
-	state    map[string]int8 // 0 unvisited, 1 resolving, 2 done
-	logger   *zap.Logger
+	sources  map[string]string
+	state    map[string]aclState
 }
 
-// resolveACL resolves the named acl's element list in place (storing the final,
-// filtered list back into the registry), so a later reference can point at it.
-func (r *aclResolver) resolveACL(name string) {
-	if r.state[name] != 0 {
-		return // done, or currently resolving (cycle handled at the ref site)
+// resolveACL returns the resolved element list of the named acl. scope describes
+// where the reference is, for the error.
+func (r *aclResolver) resolveACL(name, scope string) ([]Element, error) {
+	elems, defined := r.registry[name]
+	switch {
+	case !defined:
+		return nil, fmt.Errorf("%s uses undefined acl %q", scope, name)
+	case r.state[name] == aclResolving:
+		return nil, fmt.Errorf("%s uses acl %q, which refers back to itself", scope, name)
+	case r.state[name] == aclResolved:
+		return elems, nil
 	}
-	r.state[name] = 1
-	r.registry[name] = r.resolveList(r.registry[name], name)
-	r.state[name] = 2
+	r.state[name] = aclResolving
+	elems, err := r.resolveList(elems, fmt.Sprintf("%s: acl %q", r.sources[name], name))
+	if err != nil {
+		r.state[name] = aclUnresolved
+		return nil, err
+	}
+	r.registry[name] = elems
+	r.state[name] = aclResolved
+	return elems, nil
 }
 
-// rejectAllElement is the fail-closed replacement for a negated element that can
-// never fire — an undefined or cyclic reference, a reference to an acl that
-// resolved to empty, or a group whose entire content was dropped. A negated
-// element is an exclusion; simply dropping it would WIDEN
-// the list (a following `any` would then accept everyone), violating the
-// matcher's "a reduced rule set can only narrow, never widen" contract. `!any`
-// always fires and rejects, so it narrows the list to match no client.
-var rejectAllElement = Element{Kind: ElemAny, Negated: true}
-
-// resolveList resolves references and nested groups within elems, returning a
-// filtered list. A POSITIVE undefined/cyclic reference is dropped (fail-closed:
-// it never matches). A NEGATED undefined/cyclic reference — a negated reference
-// to an acl that resolved to empty — or a negated group reduced to empty — is
-// replaced by rejectAllElement instead of being dropped, so the lost exclusion
-// narrows rather than widens the list. scope names the enclosing acl or view for
-// the WARN.
-func (r *aclResolver) resolveList(elems []Element, scope string) []Element {
-	if !listNeedsResolution(elems) {
-		// No references or nested groups: nothing to resolve, no element to drop
-		// or replace. Return the input untouched to avoid a needless copy.
-		return elems
-	}
-	var out []Element
-	for _, el := range elems {
-		switch el.Kind {
+// resolveList returns elems with references and nested groups resolved.
+func (r *aclResolver) resolveList(elems []Element, scope string) ([]Element, error) {
+	out := slices.Clone(elems)
+	for i := range out {
+		var err error
+		switch el := &out[i]; el.Kind {
 		case ElemRef:
-			if _, ok := r.registry[el.RefName]; !ok {
-				out = appendUnevaluableRef(out, el, scope, "reference to undefined acl", r.logger)
-				continue
-			}
-			if r.state[el.RefName] == 1 {
-				out = appendUnevaluableRef(out, el, scope, "acl reference cycle", r.logger)
-				continue
-			}
-			r.resolveACL(el.RefName)
-			el.Sub = r.registry[el.RefName]
-			if el.Negated && len(el.Sub) == 0 {
-				// A negated reference to an acl that resolved to empty — whether
-				// declared empty (`acl x {};`) or emptied because its own members
-				// were dropped fail-closed — can never fire. Dropping the
-				// exclusion would WIDEN the list (a following `any` would then
-				// accept everyone), so keep it fail-closed exactly like a negated
-				// empty group below (see rejectAllElement).
-				r.logger.Sugar().Warnw("negated match-clients reference to an empty acl cannot exclude anything; rejecting the whole list (fail-closed)",
-					"token", el.RefName, "scope", scope)
-				out = append(out, rejectAllElement)
-				continue
-			}
-			out = append(out, el)
+			el.Sub, err = r.resolveACL(el.RefName, scope)
 		case ElemGroup:
-			el.Sub = r.resolveList(el.Sub, scope)
-			if el.Negated && len(el.Sub) == 0 {
-				// A negated group reduced to empty can never fire; keep the
-				// exclusion fail-closed instead of letting it widen the list.
-				out = append(out, rejectAllElement)
-				continue
-			}
-			out = append(out, el)
-		default:
-			out = append(out, el)
+			el.Sub, err = r.resolveList(el.Sub, scope)
+		}
+		if err != nil {
+			return nil, err
 		}
 	}
-	return out
-}
-
-// listNeedsResolution reports whether elems contains any reference or nested
-// group that the resolver must rewrite. Lists of plain leaves/built-ins (the
-// common case) need no resolution and can be returned as-is.
-func listNeedsResolution(elems []Element) bool {
-	for _, el := range elems {
-		if el.Kind == ElemRef || el.Kind == ElemGroup {
-			return true
-		}
-	}
-	return false
-}
-
-// appendUnevaluableRef logs a dropped reference and appends its fail-closed
-// replacement (if any) to out. A positive reference is dropped (nothing
-// appended); a negated reference is replaced by rejectAllElement so the lost
-// exclusion narrows the list rather than widening it. reason is the human phrase
-// for the WARN ("reference to undefined acl" / "acl reference cycle").
-func appendUnevaluableRef(out []Element, el Element, scope, reason string, logger *zap.Logger) []Element {
-	if el.Negated {
-		logger.Sugar().Warnw("negated match-clients "+reason+" cannot be evaluated; rejecting the whole list (fail-closed)",
-			"token", el.RefName, "scope", scope)
-		return append(out, rejectAllElement)
-	}
-	logger.Sugar().Warnw("dropping match-clients "+reason+" (fail-closed: it never matches)",
-		"token", el.RefName, "scope", scope)
-	return out
+	return out, nil
 }
 
 // ---------------------------------------------------------------------------

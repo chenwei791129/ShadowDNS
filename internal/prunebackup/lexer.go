@@ -42,6 +42,7 @@ type lexeme struct {
 
 	DirectiveName string
 	DirectiveArg  string
+	Origin        string // $INCLUDE only: the origin the included file starts with
 
 	RR dns.RR
 	// OwnerLine is the StartLine of the record that spells out RR's owner: this
@@ -93,13 +94,16 @@ func lexBytes(path string, data []byte, initialOrigin string, initialTTL uint32)
 		if trimmed[0] == '$' {
 			name, arg := parseDirective(trimmed)
 			upper := strings.ToUpper(name)
+			includeOrigin := ""
 			switch upper {
 			case directiveTTL:
 				if n, perr := strconv.ParseUint(arg, 10, 32); perr == nil {
 					activeTTL = uint32(n)
 				}
 			case directiveOrigin:
-				activeOrigin = dnsutil.Canonicalize(arg)
+				activeOrigin = absoluteName(arg, activeOrigin)
+			case directiveInclude:
+				includeOrigin = absoluteName(includeOriginArg(trimmed), activeOrigin)
 			}
 			out = append(out, lexeme{
 				Kind:          kindDirective,
@@ -108,6 +112,7 @@ func lexBytes(path string, data []byte, initialOrigin string, initialTTL uint32)
 				EndLine:       lineNo,
 				DirectiveName: upper,
 				DirectiveArg:  arg,
+				Origin:        includeOrigin,
 			})
 			i++
 			continue
@@ -194,6 +199,28 @@ func parseDirective(trimmed string) (name, arg string) {
 		}
 	}
 	return name, arg
+}
+
+// includeOriginArg returns the optional second argument of an $INCLUDE line.
+func includeOriginArg(trimmed string) string {
+	if idx := findUnquotedSemicolon(trimmed); idx >= 0 {
+		trimmed = trimmed[:idx]
+	}
+	if fields := strings.Fields(trimmed); len(fields) >= 3 {
+		return fields[2]
+	}
+	return ""
+}
+
+// absoluteName completes a name from a directive with the current origin.
+func absoluteName(name, origin string) string {
+	switch {
+	case name == "" || name == "@":
+		return origin
+	case strings.HasSuffix(name, ".") || origin == ".":
+		return dnsutil.Canonicalize(name)
+	}
+	return name + "." + origin
 }
 
 // findUnquotedSemicolon returns the index of the first `;` that is not

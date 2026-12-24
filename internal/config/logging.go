@@ -2,7 +2,6 @@ package config
 
 import (
 	"fmt"
-	"path/filepath"
 	"strings"
 
 	"go.uber.org/zap"
@@ -11,8 +10,8 @@ import (
 // QueryLogConfig holds the parsed query-log settings extracted from a named.conf
 // logging{} block. A nil pointer means query logging is disabled.
 type QueryLogConfig struct {
-	// FilePath is the resolved log file path. Relative paths are joined with the
-	// options{} directory value, consistent with zone file path resolution.
+	// FilePath is the log file path. ParseLogging returns it as written;
+	// LoadNamedConf joins a relative one with the options{} directory, if set.
 	FilePath string
 	// PrintTime is one of: "yes" | "no" | "local" | "iso8601" | "iso8601-utc".
 	PrintTime string
@@ -74,9 +73,10 @@ type channelInfo struct {
 // occurred — i.e. logging was explicitly disabled by configuration), and any
 // error. The reason is empty on error.
 //
-// opts supplies the options{} directory for relative file-path resolution.
+// A relative file path is returned as written; LoadNamedConf resolves it once the
+// options{} directory is known.
 // logger must not be nil; pass zap.NewNop() if logging is undesired.
-func ParseLogging(input []byte, startOffset int, path string, opts OptionsBlock, logger *zap.Logger) (*QueryLogConfig, int, string, error) {
+func ParseLogging(input []byte, startOffset int, path string, logger *zap.Logger) (*QueryLogConfig, int, string, error) {
 	if logger == nil {
 		logger = zap.NewNop()
 	}
@@ -248,17 +248,8 @@ func ParseLogging(input []byte, startOffset int, path string, opts OptionsBlock,
 		// Accepted values: info, debug (with optional level), dynamic.
 	}
 
-	// Resolve file path, joining relative paths with options directory.
-	fp := chosen.filePath
-	if !filepath.IsAbs(fp) {
-		baseDir := opts.Directory
-		if baseDir != "" {
-			fp = filepath.Join(baseDir, fp)
-		}
-	}
-
 	return &QueryLogConfig{
-		FilePath: fp,
+		FilePath: chosen.filePath,
 		// printTime defaults to "yes" in parseChannel's channelInfo literal
 		// and is validated there, so it is always one of the five canonical
 		// values here.

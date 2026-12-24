@@ -47,11 +47,9 @@ reload step fails, ShadowDNS continues serving with the previous state and
 increments the reload failure metric. Diagnostics identify safe environment
 variable names and YAML paths without printing environment-derived values.
 
-!!! warning "Changes to files included with `$INCLUDE` go undetected"
-    With `--reload-verify=hash` (the default) or `size`, ShadowDNS checks only
-    the zone file named in `named.conf`. If only an included file changed, the
-    reload succeeds but keeps serving the old records. Change the main zone file
-    too, for example its SOA serial, or use `--reload-verify=none`.
+A zone is parsed again when its zone file, or any file it includes with `$INCLUDE`,
+has changed. `--reload-verify` sets how changes are detected; see the
+[CLI reference](../reference/cli.md).
 
 ## What SIGHUP does not update
 

@@ -2,7 +2,7 @@
 
 ShadowDNS rewrites a backup query name into the root zone, looks it up there, then rewrites the answer back. Loading a copy of the root zone for each backup would spend most of the memory on duplicate records in deployments with many backups. The trade-off is rewriting each backup answer and zone transfer.
 
-A backup zone may supply its own TXT, MX and SRV records because mail and verification records often differ by domain. Everything else comes from the root zone.
+A backup zone may supply its own TXT, MX and SRV records because mail and verification records often differ by domain. For the same reason it may supply a CNAME at a name with a label that starts with an underscore, such as a certificate validation record, but not at a wildcard. Everything else comes from the root zone. Loading every CNAME of the backup zones would give up most of the memory savings.
 
 ## Consequences
 

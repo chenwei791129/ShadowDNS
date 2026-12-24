@@ -58,7 +58,7 @@ Response sent to client
 
 **Alias Resolver**: At query time, the resolver performs a longest-suffix match against the alias map (built from the `aliases` section of `shadowdns.yaml` at startup). A backup zone entry is a thin pointer — the resolver strips the backup suffix, replaces it with the root suffix, and hands the rewritten name to the zone lookup. The original backup name is retained so the rewrite stage can restore it.
 
-**Zone Lookup**: Zone data is stored as `map[viewName]map[zoneName]*Zone`. Each `Zone` holds a `map[ownerName][]dns.RR`. All structures are read-only after startup; no locking is required on the read path. When the queried name does not exist, the server falls back to wildcard matching: it strips one DNS label at a time from the query name and probes for a `*.<parent>` entry in the map, stopping at the first parent name that exists (RFC 4592). Backup override records (TXT, MX, SRV from a backup zone's own file, if provided) are stored separately and replace the root's record set of the same name and type, including wildcard names.
+**Zone Lookup**: Zone data is stored as `map[viewName]map[zoneName]*Zone`. Each `Zone` holds a `map[ownerName][]dns.RR`. All structures are read-only after startup; no locking is required on the read path. When an exact match returns no records, the server falls back to wildcard matching: it strips one DNS label at a time from the query name and probes for a `*.<parent>` entry in the map, stopping at the first parent name that exists (RFC 4592; backup zones use [looser rules](docs/guides/zone-aliasing.md)). ShadowDNS stores backup overrides separately. TXT, MX and SRV overrides replace the root's record set for the same name and type. A backup CNAME replaces all root records at its name, but only for non-wildcard names with a label starting with `_`.
 
 **In-Bailiwick Rewrite**: The rewrite rule is intentionally conservative. Owner names are always rewritten (they are always in-bailiwick by definition). RDATA names are rewritten only when they point into the root zone — ensuring that the rewritten name will also resolve correctly through the same alias mechanism. A/AAAA records carry IP addresses and are never rewritten. TXT RDATA is opaque and is never rewritten, even if it contains a string that matches the root domain name.
 
@@ -66,13 +66,13 @@ Response sent to client
 
 ### Supported
 
-- **BIND `named.conf` drop-in** — point `--named-conf` at an existing `/etc/bind/named.conf` (Debian-idiomatic `include` split and all) and ShadowDNS loads it directly. Constructs ShadowDNS does not act on are handled under a tiered tolerance contract (silent / INFO / WARN / fail-closed): unsupported zone types and recursion/DNSSEC directives are skipped and logged, not fatal, so a real BIND config still starts. Access control is governed by a fail-closed doctrine — an unevaluable `match-clients` element matches nothing rather than everyone. See [docs/migration.md](docs/migration.md) and [docs/configuration/named-conf.md](docs/configuration/named-conf.md)
+- **BIND `named.conf` drop-in** — point `--named-conf` at an existing `/etc/bind/named.conf` (Debian-idiomatic `include` split and all) and ShadowDNS loads it directly. Constructs ShadowDNS does not act on are handled under a tiered tolerance contract (silent / INFO / WARN / fail-closed): unsupported zone types and recursion/DNSSEC directives are skipped and logged, not fatal, so a real BIND config still starts. Client matching is strict, as in BIND — a view that uses an undefined or cyclic `acl` stops startup. See [docs/migration.md](docs/migration.md) and [docs/configuration/named-conf.md](docs/configuration/named-conf.md)
 - `named.conf` options block (`directory`, `geoip-directory`, `listen-on`, `listen-on-v6`, `allow-transfer`, `recursion`, `minimal-responses`, `version`, `hostname`, `transfer-format`, `notify`, `pid-file`, `rate-limit`); `recursion`, `minimal-responses`, `version`, `hostname` and `transfer-format` are accepted but have no effect
 - `listen-on { any; }` and explicit IPv4 address lists from `named.conf` are honored via per-address binding. Individual bind failures (e.g. a `127.0.0.x` alias occupied by `systemd-resolved`) log a warning and are skipped; the server starts as long as at least one listener binds. See [docs/migration.md](docs/migration.md) for the precedence rules between `--listen` and `listen-on`
 - `listen-on-v6` binds each IPv6 address individually, like `listen-on` for IPv4. It accepts `none`, explicit IPv6 addresses (e.g. `2001:db8::1`) and `any` (all local IPv6 interface addresses, including `::1` but excluding link-local `fe80::/10` addresses that require a zone index). IPv6 is opt-in: omitting `listen-on-v6` leaves IPv4-only deployments unchanged. ShadowDNS logs unsupported tokens (IPv4 literals, `!addr`, ACL names) at WARN and skips them without stopping startup. `--listen` accepts bracketed IPv6 addresses (e.g. `[::1]:5353`); `:PORT` uses the combined addresses from `listen-on` and `listen-on-v6`, IPv4 first
 - `view "<name>" { match-clients { ... }; ... }` with first-match semantics
 - `match-clients` rule types: `geoip country <ISO-2>`, `geoip asnum "AS<N> <description>"`, bare IPv4 address, IPv4 CIDR prefix, `any`
-- Wildcard record matching per RFC 4592, CNAME wildcard synthesis, and correct owner name rewriting in responses
+- Wildcard record matching per RFC 4592 (with [looser rules for backup zones](docs/guides/zone-aliasing.md)), CNAME wildcard synthesis, and correct owner name rewriting in responses
 - Zone files in RFC 1035 master file format (`$TTL`, `$ORIGIN`, `@`, multi-line `(...)`, `;` comments)
 - `$INCLUDE` / `$include` directive with both bare path (`$include /path/to/file`) and BIND-style double-quoted path (`$include "/path/to/file"`); the directive name is case-insensitive. Both forms also work inside included fragments. Limitation: the path itself MUST NOT contain whitespace, even when quoted
 - `type master;` zones
@@ -240,10 +240,11 @@ Use an exact version tag or digest in production. See the [Installation guide](d
 
 `prune-backup` compares each `(view, backup-zone)` pair declared in
 `named.conf` against its root counterpart from the same view. Non-overridable
-record types (everything except `TXT`/`MX`/`SRV`) are always flagged; for
-overridable types, an entire RRSet is flagged only when it matches the root
-RRSet exactly (ignoring TTL and order). `SOA` and the apex `NS` RRSet are
-always retained so the zone file stays RFC 1035 valid. On `--apply`, each
+records (all except `TXT`, `MX`, `SRV` and `CNAME` at non-wildcard names with a label starting with `_`) are flagged; for
+overridable types, an entire RRSet is flagged only when the root would give the
+same answer for the backup zone (ignoring TTL and order). `SOA` and the apex `NS` RRSet are
+always retained so the zone file stays RFC 1035 valid. Files shared with other zones
+are [handled more carefully](docs/reference/cli.md#shadowdns-prune-backup). On `--apply`, each
 rewritten file is atomically replaced and the pre-change copy is kept at
 `<path>.bak`. Example dry-run:
 
@@ -284,7 +285,7 @@ ephemeral_api:
 - A backup domain may appear at most once across all roots (after normalization).
 - A backup domain cannot equal its root (self-alias is rejected).
 - Domains not listed here are treated as independent root zones and are loaded in full.
-- Backup zones can supply TXT, MX or SRV overrides in their own zone files. ShadowDNS discards A, AAAA, CNAME, NS and SOA records in these files because it always inherits them from the root. One INFO line per zone summarizes the discarded records.
+- Backup zones can supply TXT, MX or SRV overrides in their own zone files, and CNAMEs at non-wildcard names with a label starting with `_`. ShadowDNS discards all other records in these files because it always inherits them from the root. One INFO line per zone summarizes the discarded records.
 
 `ephemeral_api` fields:
 - `listen` (required) — `host:port` the API server binds to.

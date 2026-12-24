@@ -73,7 +73,7 @@ www.example.com.  60  IN  A  192.0.2.10
 對備援成員的查詢，收合後的答案帶備援 namespace 的 owner（on-wire 查詢名稱），RDATA 名稱欄位仍套用該群組既有的改寫規則：
 
 - 最終紀錄套用 in-bailiwick / `rewrite_rdata_labels` 的 RDATA 改寫，與未收合的答案完全一致。
-- 合成鏈尾 CNAME 的 target 比照現行儲存型 CNAME target 的處理：群組設定 `rewrite_rdata_labels: true` 時套 label-anywhere 改寫（templated CDN 式 target），否則套 in-bailiwick 後綴規則。
+- 合成鏈尾 CNAME 的 target 比照現行儲存型 CNAME target 的處理：群組設定 `rewrite_rdata_labels: true` 時套 label-anywhere 改寫（templated CDN 式 target），否則套 in-bailiwick 後綴規則。取自備援 zone 自己的 CNAME 覆寫的 target 不會改寫。
 
 因此對上例的鏈查詢 `www.example.net. A`，答案是 `www.example.net. 60 IN A 192.0.2.10`。
 
@@ -81,7 +81,7 @@ www.example.com.  60  IN  A  192.0.2.10
 
 ## 邊界情況
 
-- **深度預算**：一次追鏈最多消耗 8 條 CNAME 紀錄（與未收合的追鏈共用同一上限）。更長的鏈——或 zone 資料中的 CNAME 迴圈——會合成一條指向第一個未解析名稱的 CNAME，讓 client 得以續查。迴圈情況下可能產生自指紀錄（owner = target）；這是 zone 設定錯誤下的已知產物，由 client 端 resolver 自身的追鏈上限終止。
+- **深度預算**：一次追鏈最多消耗 8 條 CNAME 紀錄（與未收合的追鏈共用同一上限）。更長的鏈——或 zone 資料中的 CNAME 迴圈——會合成一條指向第一個未解析名稱的 CNAME，讓 client 得以續查。迴圈情況下可能產生自指紀錄（owner = target）；這是 zone 設定錯誤下的已知產物，由 client 端 resolver 自身的追鏈上限終止。若迴圈完全由備援 zone 自己的 CNAME 覆寫構成，則回應 NODATA。
 - `ANY` 等 **meta-qtype** 套用同一規則，於鏈尾以 NODATA 收場。
 - **Zone transfer 永不收合**：無論 flag 與否，AXFR 都照常傳輸 zone 的原始紀錄，由既有的 `allow-transfer` ACL 把關。
 

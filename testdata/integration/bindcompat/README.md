@@ -25,10 +25,11 @@ Mirrors the stock `/etc/bind` split:
   is intentionally **absent** — if the loader opened it, loading would fail, so
   the missing file doubles as proof the dropped zone's file is never opened.
 - The `type master` localhost zone serves authoritatively.
-- Top-level `acl` / `key` / `controls` blocks are skipped, not fatal.
+- A top-level `acl` that nothing uses is accepted, and `key` / `controls` blocks are
+  skipped.
 
-The `match-clients` fail-closed behavior is covered by a separate view-based
-config built inline in the test (a viewless config cannot also declare views).
+View selection is covered by separate view-based configs built inline in the test
+(a viewless config cannot also declare views).
 
 ## Sanitization
 

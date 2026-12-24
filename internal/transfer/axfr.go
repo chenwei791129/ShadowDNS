@@ -2,6 +2,7 @@ package transfer
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 
 	"codeberg.org/miekg/dns"
@@ -48,7 +49,7 @@ func HandleAXFR(w dnsutil.ResponseWriter, req *dns.Msg, z *zone.Zone, logger *za
 }
 
 // HandleAliasAXFR handles AXFR for a backup zone by streaming the root zone's
-// records with in-bailiwick rewrite applied, substituting TXT/MX/SRV override
+// records with in-bailiwick rewrite applied, substituting override
 // records from the backup zone where present.
 //
 // rewriteRDATALabels selects between in-bailiwick suffix-only and label-anywhere
@@ -95,7 +96,7 @@ func HandleAliasAXFR(w dnsutil.ResponseWriter, req *dns.Msg, backupOrigin, backu
 	// Walk root zone records deterministically (sorted by owner, then by type).
 	// Skip root SOA; emit override or rewritten records, withholding uncovered
 	// name-bearing types (fail-closed rule, same as the query path).
-	records, withheld := buildAliasRecords(rootZone, backupZone, rootZone.Origin, backupOrigin, backupOriginalCase, rewriteRDATALabels)
+	records, withheld, skipped := buildAliasRecords(rootZone, backupZone, rootZone.Origin, backupOrigin, backupOriginalCase, rewriteRDATALabels)
 	if logger == nil {
 		logger = zap.NewNop()
 	}
@@ -105,17 +106,23 @@ func HandleAliasAXFR(w dnsutil.ResponseWriter, req *dns.Msg, backupOrigin, backu
 			wr.LogArgs(backupOrigin, dnsutil.LookupKey(wr.Owner))...)
 	}
 
+	for _, rr := range skipped {
+		sugar.Warnw("left backup override out of AXFR: the root zone has a CNAME at the same name",
+			"backup", backupOrigin, "owner", rr.Header().Name, "type", dns.TypeToString[dns.RRToType(rr)])
+	}
+
 	streamAXFR(w, req, soa, records, logger)
 }
 
 // buildAliasRecords produces the non-SOA record list for a backup-zone AXFR:
 // rewritten covered records, unchanged no-name records, and — per the
 // fail-closed rule shared with the query path — no uncovered name-bearing
-// records; those are returned in withheld for the caller to log.
+// records; those are returned in withheld for the caller to log. skipped holds
+// one record of each override set that conflicts with a root CNAME.
 //
 // backupOrigin is the lookup-fold backup FQDN (used to key the override map);
 // backupOriginalCase is the operator-authored case (used for on-wire emission).
-func buildAliasRecords(rootZone, backupZone *zone.Zone, rootOrigin, backupOrigin, backupOriginalCase string, rewriteRDATALabels bool) ([]dns.RR, []alias.WithheldRecord) {
+func buildAliasRecords(rootZone, backupZone *zone.Zone, rootOrigin, backupOrigin, backupOriginalCase string, rewriteRDATALabels bool) (result []dns.RR, withheld []alias.WithheldRecord, skipped []dns.RR) {
 	// Collect and sort owners for determinism.
 	owners := make([]string, 0, len(rootZone.Records))
 	for owner := range rootZone.Records {
@@ -139,12 +146,19 @@ func buildAliasRecords(rootZone, backupZone *zone.Zone, rootOrigin, backupOrigin
 		}
 	}
 
-	var result []dns.RR
-	var withheld []alias.WithheldRecord
-
 	for _, owner := range owners {
 		// Translate root owner → backup owner for override lookup.
 		backupOwner := alias.RewriteName(owner, rootOrigin, backupOrigin)
+
+		// A CNAME override replaces everything the root has at this name.
+		if len(overrides) > 0 && dnsutil.Overridable(backupOwner, dns.TypeCNAME) {
+			k := overrideKey(backupOwner, dns.TypeCNAME)
+			if ov, ok := overrides[k]; ok {
+				result = append(result, ov...)
+				delete(overrides, k)
+				continue
+			}
+		}
 
 		// Collect per-qtype RRs from the store, then sort qtypes for determinism.
 		typeMap := make(map[uint16][]dns.RR)
@@ -170,6 +184,7 @@ func buildAliasRecords(rootZone, backupZone *zone.Zone, rootOrigin, backupOrigin
 				if ov, ok := overrides[k]; ok {
 					// Emit override records (already in backup namespace).
 					result = append(result, ov...)
+					delete(overrides, k)
 					continue
 				}
 			}
@@ -184,7 +199,44 @@ func buildAliasRecords(rootZone, backupZone *zone.Zone, rootOrigin, backupOrigin
 		}
 	}
 
-	return result, withheld
+	// The overrides left have no root record of the same name and type. A name
+	// with a CNAME cannot hold other records in a zone (RFC 1034 section 3.6.2),
+	// so an override there is left out; a secondary could reject the whole zone.
+	for _, k := range slices.Sorted(maps.Keys(overrides)) {
+		ov := overrides[k]
+		rootOwner := alias.RewriteQName(dnsutil.LookupKey(ov[0].Header().Name), backupOrigin, rootOrigin)
+		if len(rootZone.Lookup(rootOwner, dns.TypeCNAME)) > 0 {
+			skipped = append(skipped, ov[0])
+			continue
+		}
+		result = append(result, ov...)
+	}
+
+	return result, withheld, skipped
+}
+
+// maxChunkLen bounds the uncompressed size of the records in one AXFR message.
+// Name compression can only point into the first 16 KiB of a message, so larger
+// messages save little.
+const maxChunkLen = 16 << 10
+
+// axfrMessages groups records in order between the opening and closing SOA.
+// A record larger than maxChunkLen gets a message of its own.
+func axfrMessages(soa *dns.SOA, records []dns.RR) [][]dns.RR {
+	messages := [][]dns.RR{{soa}}
+	start, size := 0, 0
+	for i, rr := range records {
+		n := rr.Len()
+		if i > start && size+n > maxChunkLen {
+			messages = append(messages, records[start:i])
+			start, size = i, 0
+		}
+		size += n
+	}
+	if start < len(records) {
+		messages = append(messages, records[start:])
+	}
+	return append(messages, []dns.RR{soa})
 }
 
 // streamAXFR sends the AXFR message sequence: SOA → records → SOA. It stops at the
@@ -202,10 +254,7 @@ func streamAXFR(w dnsutil.ResponseWriter, req *dns.Msg, soa *dns.SOA, records []
 		}()
 		reply := dnsutil.Reply(req, dns.RcodeSuccess)
 		reply.Authoritative = true
-		for _, rrs := range [][]dns.RR{{soa}, records, {soa}} {
-			if len(rrs) == 0 {
-				continue
-			}
+		for _, rrs := range axfrMessages(soa, records) {
 			// The write hands the buffer back to the server, so every message
 			// needs its own.
 			m := reply.Copy()

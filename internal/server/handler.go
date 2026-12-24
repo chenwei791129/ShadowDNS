@@ -815,13 +815,23 @@ func (s *Server) negativeReply(
 	_ = w.WriteMsg(m)
 }
 
-// backupZoneHasName returns true if qname (the backup-namespace name) exists in
-// the backup override zone or the root zone, or is covered by a wildcard of either.
+// backupZoneHasName returns true if any record exists at qname (the backup-namespace
+// name) — either in the backup override zone or via the root zone after rewriting.
 func backupZoneHasName(backupZone *zone.Zone, rootZone *zone.Zone, match alias.Match, qname string) bool {
+	// Check the backup override zone first.
+	if backupZone != nil {
+		if _, exists := backupZone.Records[qname]; exists {
+			return true
+		}
+	}
+
+	// Check the root zone by rewriting qname to the root namespace.
 	rootQName := alias.RewriteQName(qname, match.MatchedZone, match.RootZone)
-	if rootZone.Exists(rootQName) || (backupZone != nil && backupZone.Exists(qname)) {
+	if _, exists := rootZone.Records[rootQName]; exists {
 		return true
 	}
+
+	// Check wildcard match in either zone.
 	_, _, found := rootZone.LookupWildcardOverlay(rootQName, 0, backupZone, qname)
 	return found
 }

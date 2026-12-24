@@ -44,19 +44,16 @@ const (
 	// ElemLeaf is an address/geo predicate held in Element.Leaf
 	// (CountryRule/ASNRule/IPRule/CIDRRule).
 	ElemLeaf ElementKind = iota
-	// ElemAny is the built-in `any` ACL — it always matches.
+	// ElemAny is the built-in `any` ACL — it always matches. The built-in `none`
+	// means `! any`, as in BIND, and is stored that way.
 	ElemAny
-	// ElemNone is the built-in `none` ACL — it never matches.
-	ElemNone
 	// ElemLocalhost is the built-in `localhost` ACL — the server's own addresses.
 	ElemLocalhost
 	// ElemLocalnets is the built-in `localnets` ACL — networks attached to the
 	// server's interfaces.
 	ElemLocalnets
-	// ElemRef is a reference to a named acl. RefName holds the name before
-	// resolution; Sub holds the resolved target element list after the
-	// build-phase resolve step (nil when the name is undefined or cyclic, which
-	// is fail-closed: the element never matches).
+	// ElemRef is a reference to a named acl. RefName holds the name; Sub holds the
+	// target element list after the build-phase resolve step.
 	ElemRef
 	// ElemGroup is a nested `{ ... }` group; Sub holds its child element list.
 	ElemGroup
@@ -76,14 +73,13 @@ type Element struct {
 	// RefName is the referenced acl name when Kind == ElemRef (before resolution).
 	RefName string
 
-	// Sub is the resolved target element list when Kind == ElemRef (nil ⇒
-	// undefined/cyclic ⇒ never matches) or the nested child list when
-	// Kind == ElemGroup.
+	// Sub is the resolved target element list when Kind == ElemRef or the nested
+	// child list when Kind == ElemGroup. An empty list never matches.
 	Sub []Element
 }
 
 // MaxElementDepth bounds recursion through resolved references and nested groups.
-// References are resolved to a finite DAG at build time (cycles are broken), so
+// References are resolved to a finite DAG at build time (cycles are errors), so
 // this is a defensive backstop, not a functional limit. It is the single source
 // of truth shared by the config-side geo-rule scan and the view-matcher.
 const MaxElementDepth = 64
@@ -145,8 +141,7 @@ var reASN = regexp.MustCompile(`^AS(\d+)(\s|$)`)
 // (// ..., # ..., /* ... */) are ignored.
 //
 // A bare word that is none of the recognized keywords/addresses is treated as a
-// named-acl reference, NOT dropped here — undefined references are dropped
-// (fail-closed, WARN) at the build-phase resolve step after all files load. A
+// named-acl reference. Whether the acl exists is checked after all files load. A
 // malformed instance of a recognized form (e.g. a `geoip` sub-command written
 // incorrectly) remains a fatal error.
 //
@@ -215,7 +210,8 @@ func parseElementList(lx *lexer, path string, startLine int, nested bool) ([]Ele
 		if err != nil {
 			return nil, err
 		}
-		el.Negated = negated
+		// Not a plain assignment: `none` comes negated, so `! none` is `any`.
+		el.Negated = el.Negated != negated
 		elems = append(elems, el)
 	}
 }
@@ -252,7 +248,7 @@ func parseItem(lx *lexer, tok token, path string, startLine int) (Element, error
 	case "any":
 		return Element{Kind: ElemAny}, nil
 	case "none":
-		return Element{Kind: ElemNone}, nil
+		return Element{Kind: ElemAny, Negated: true}, nil
 	case "localhost":
 		return Element{Kind: ElemLocalhost}, nil
 	case "localnets":
@@ -276,8 +272,7 @@ func parseItem(lx *lexer, tok token, path string, startLine int) (Element, error
 		return Element{Kind: ElemLeaf, Leaf: IPRule{IP: addr}}, nil
 	}
 
-	// Anything else is a named-acl reference, resolved (or dropped fail-closed)
-	// at build time.
+	// Anything else is a named-acl reference, resolved after all files load.
 	return Element{Kind: ElemRef, RefName: word}, nil
 }
 

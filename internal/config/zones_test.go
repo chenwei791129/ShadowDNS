@@ -1575,49 +1575,6 @@ view "view-a" {
 	}
 }
 
-// Task 2.2 (spec scenario "Named-acl reference is dropped, not fatal"): a
-// match-clients named-acl reference is dropped (the view ends up with empty
-// rules — fail-closed), not fatal, and logged at WARN naming the token and view.
-func TestLoadNamedConf_MatchClientsNamedAclDropped(t *testing.T) {
-	dir := t.TempDir()
-
-	core, obs := observer.New(zapcore.WarnLevel)
-	logger := zap.New(core)
-
-	namedConf := `options {
-	directory "/etc/namedb";
-};
-
-view "internal" {
-	match-clients { internal-net; };
-	zone "example.com" {
-		type master;
-		file "/etc/namedb/master/example.com.fwd";
-	};
-};
-`
-	writeFile(t, filepath.Join(dir, "named.conf"), namedConf)
-
-	cfg, err := LoadNamedConf(filepath.Join(dir, "named.conf"), logger)
-	if err != nil {
-		t.Fatalf("named-acl reference must be dropped, not fatal, got: %v", err)
-	}
-	if len(cfg.Views) != 1 {
-		t.Fatalf("expected 1 view, got %d", len(cfg.Views))
-	}
-	// Fail-closed: the only rule was dropped, so the view matches no client.
-	if len(cfg.Views[0].MatchClients) != 0 {
-		t.Errorf("dropped rule must not survive in MatchClients (fail-closed), got %+v", cfg.Views[0].MatchClients)
-	}
-	warns := obs.FilterField(zap.String("token", "internal-net")).All()
-	if len(warns) != 1 {
-		t.Fatalf("expected exactly 1 WARN naming the dropped token, got %d: %+v", len(warns), obs.All())
-	}
-	if ctx := warns[0].ContextMap(); ctx["scope"] != "internal" {
-		t.Errorf("dropped-rule WARN should name the enclosing view in scope, got scope=%v", ctx["scope"])
-	}
-}
-
 // ---------------------------------------------------------------------------
 // Named acl: parsing, storage, reference resolution
 // ---------------------------------------------------------------------------
@@ -1726,136 +1683,58 @@ view "v" {
 	}
 }
 
-// Task 2.1 (spec scenario "Reference cycle is broken"): two acls that reference
-// each other do not recurse without bound; the cycle is broken and a WARN logged.
-func TestLoadNamedConf_AclReferenceCycleBroken(t *testing.T) {
-	dir := t.TempDir()
-
-	core, obs := observer.New(zapcore.WarnLevel)
-	logger := zap.New(core)
-
-	namedConf := `options {
-	directory "/etc/namedb";
-};
-
-acl "a" { b; };
-acl "b" { a; };
-
-view "v" {
-	match-clients { a; };
-	zone "example.com" {
-		type master;
-		file "/etc/namedb/master/example.com.fwd";
-	};
-};
-`
-	writeFile(t, filepath.Join(dir, "named.conf"), namedConf)
-
-	// The call must return (not hang) — a cycle that recursed without bound
-	// would never reach this assertion.
-	cfg, err := LoadNamedConf(filepath.Join(dir, "named.conf"), logger)
-	if err != nil {
-		t.Fatalf("acl reference cycle must not be fatal, got: %v", err)
-	}
-	if len(cfg.Views) != 1 {
-		t.Fatalf("expected 1 view, got %d", len(cfg.Views))
-	}
-	warns := obs.FilterMessageSnippet("cycle").All()
-	if len(warns) == 0 {
-		t.Errorf("expected at least one WARN about breaking the reference cycle, got: %+v", obs.All())
+// A later view is shadowed only if the first top-level `any` or `none` is `any`.
+func TestLoadNamedConf_ShadowWarningHonorsNone(t *testing.T) {
+	for match, want := range map[string]bool{"any;": true, "! none;": true, "none; any;": false, "! any;": false, "any; none;": true} {
+		path := filepath.Join(t.TempDir(), "named.conf")
+		writeFile(t, path, `view "a" { match-clients { `+match+` }; };`+"\n"+`view "b" { match-clients { any; }; };`)
+		core, logs := observer.New(zapcore.WarnLevel)
+		if _, err := LoadNamedConf(path, zap.New(core)); err != nil {
+			t.Fatal(err)
+		}
+		if got := logs.FilterMessageSnippet("shadowed").Len() > 0; got != want {
+			t.Errorf("%s: warned = %v, want %v", match, got, want)
+		}
 	}
 }
 
-// A NEGATED reference to an undefined acl must NOT be silently dropped (which
-// would widen the list — a following `any` would then accept everyone). It is
-// replaced by a list-rejecting `!any` element so the lost exclusion narrows the
-// list (fail-closed), and a WARN is logged.
-func TestLoadNamedConf_NegatedUndefinedReferenceRejectsList(t *testing.T) {
-	dir := t.TempDir()
-
-	core, obs := observer.New(zapcore.WarnLevel)
-	logger := zap.New(core)
-
-	namedConf := `options {
-	directory "/etc/namedb";
-};
-
-view "internal" {
-	match-clients { !trusted; any; };
-	zone "example.com" {
-		type master;
-		file "/etc/namedb/master/example.com.fwd";
-	};
-};
-`
-	writeFile(t, filepath.Join(dir, "named.conf"), namedConf)
-
-	cfg, err := LoadNamedConf(filepath.Join(dir, "named.conf"), logger)
-	if err != nil {
-		t.Fatalf("negated undefined reference must not be fatal, got: %v", err)
-	}
-	mc := cfg.Views[0].MatchClients
-	// `!trusted` → rejectAllElement (`!any`); `any` is preserved after it.
-	if len(mc) != 2 {
-		t.Fatalf("expected 2 elements (reject sentinel + any), got %d: %+v", len(mc), mc)
-	}
-	if mc[0].Kind != ElemAny || !mc[0].Negated {
-		t.Errorf("dropped negated reference must become a list-rejecting !any, got %+v", mc[0])
-	}
-	if mc[1].Kind != ElemAny || mc[1].Negated {
-		t.Errorf("trailing any must survive unchanged, got %+v", mc[1])
-	}
-	if warns := obs.FilterField(zap.String("token", "trusted")).All(); len(warns) != 1 {
-		t.Errorf("expected exactly 1 WARN naming the negated dropped token, got %+v", obs.All())
-	}
-}
-
-// A NEGATED reference to a DEFINED acl that resolved to EMPTY must also be
-// replaced by a list-rejecting `!any` (fail-closed), not kept as a never-firing
-// reference that would silently let a following `any` widen the list to accept
-// everyone. The acl resolves to empty either because it is declared empty or
-// because its own members were dropped fail-closed.
-func TestLoadNamedConf_NegatedReferenceToEmptyAclRejectsList(t *testing.T) {
-	cases := []struct {
-		name    string
-		aclBody string
+// A view that uses an undefined acl or a reference cycle is an error naming the
+// place and the acl, as in BIND. An acl no view uses only logs a WARN.
+func TestLoadNamedConf_BrokenACLReferences(t *testing.T) {
+	const rest = ` zone "example.com" { type master; file "/z"; }; };`
+	for _, tc := range []struct {
+		name, conf string
+		wantErr    string // after the file name; "" to load
+		warned     string // acls with a WARN
 	}{
-		{name: "declared empty", aclBody: ""},
-		{name: "emptied by dropped undefined member", aclBody: "undefined_member;"},
-	}
-	for _, tc := range cases {
+		{"undefined", "\nview \"v\" { match-clients { missing; };" + rest, `:2: view "v" uses undefined acl "missing"`, ""},
+		{"undefined after any", `view "v" { match-clients { any; missing; };` + rest, `:1: view "v" uses undefined acl "missing"`, ""},
+		{"undefined in negated group", `view "v" { match-clients { ! { ! missing; any; }; any; };` + rest, `:1: view "v" uses undefined acl "missing"`, ""},
+		{"undefined inside a used acl", "\n\nacl \"a\" { 192.0.2.1; missing; };\nview \"v\" { match-clients { ! a; any; };" + rest, `:3: acl "a" uses undefined acl "missing"`, ""},
+		{"cycle", "acl \"a\" { b; };\nacl \"b\" { ! a; };\nview \"v\" { match-clients { a; };" + rest, `:2: acl "b" uses acl "a", which refers back to itself`, ""},
+		{"self reference", "acl \"a\" { a; };\nview \"v\" { match-clients { a; };" + rest, `:1: acl "a" uses acl "a", which refers back to itself`, ""},
+		{"unused", "acl \"a\" { missing; };\nacl \"b\" { b; };\nacl \"c\" { a; };\nview \"v\" { match-clients { any; };" + rest, "", "a b c"},
+		{"defined later", "acl \"a\" { b; };\nview \"v\" { match-clients { a; };" + rest + "\nacl \"b\" { 192.0.2.1; };", "", ""},
+		{"used twice without a cycle", "acl \"a\" { 192.0.2.1; };\nacl \"b\" { a; };\nview \"v\" { match-clients { a; b; ! a; };" + rest, "", ""},
+		{"view named like the acl it uses", "acl \"v\" { 192.0.2.1; };\nview \"v\" { match-clients { v; };" + rest, "", ""},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
-			namedConf := `options {
-	directory "/etc/namedb";
-};
-
-acl "trusted" { ` + tc.aclBody + ` };
-
-view "internal" {
-	match-clients { !trusted; any; };
-	zone "example.com" {
-		type master;
-		file "/etc/namedb/master/example.com.fwd";
-	};
-};
-`
-			writeFile(t, filepath.Join(dir, "named.conf"), namedConf)
-
-			cfg, err := LoadNamedConf(filepath.Join(dir, "named.conf"), zap.NewNop())
-			if err != nil {
-				t.Fatalf("negated reference to empty acl must not be fatal, got: %v", err)
+			path := filepath.Join(t.TempDir(), "named.conf")
+			writeFile(t, path, tc.conf)
+			core, logs := observer.New(zapcore.WarnLevel)
+			_, err := LoadNamedConf(path, zap.New(core))
+			if tc.wantErr == "" && err != nil {
+				t.Errorf("unexpected error: %v", err)
 			}
-			mc := cfg.Views[0].MatchClients
-			// `!trusted` → rejectAllElement (`!any`); `any` preserved after it.
-			if len(mc) != 2 {
-				t.Fatalf("expected 2 elements (reject sentinel + any), got %d: %+v", len(mc), mc)
+			if tc.wantErr != "" && (err == nil || err.Error() != path+tc.wantErr) {
+				t.Errorf("err = %v, want %s", err, path+tc.wantErr)
 			}
-			if mc[0].Kind != ElemAny || !mc[0].Negated {
-				t.Errorf("negated reference to an empty acl must become a list-rejecting !any, got %+v", mc[0])
+			var warned []string
+			for _, e := range logs.FilterMessageSnippet("broken reference").All() {
+				warned = append(warned, e.ContextMap()["acl"].(string))
 			}
-			if mc[1].Kind != ElemAny || mc[1].Negated {
-				t.Errorf("trailing any must survive unchanged, got %+v", mc[1])
+			if got := strings.Join(warned, " "); got != tc.warned {
+				t.Errorf("warned about %q, want %q", got, tc.warned)
 			}
 		})
 	}

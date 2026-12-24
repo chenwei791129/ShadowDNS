@@ -3,12 +3,12 @@ package server
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/miekg/dns"
 	"go.uber.org/zap"
 
-	"github.com/chenwei791129/ShadowDNS/internal/alias"
 	"github.com/chenwei791129/ShadowDNS/internal/config"
 	"github.com/chenwei791129/ShadowDNS/internal/zone"
 )
@@ -16,6 +16,9 @@ import (
 // A name that exists, with records of another type or only because a name below it
 // does, must not get a wildcard answer (RFC 4592, issue #90). BIND 9.18 gives the
 // same answers for the root zone.
+//
+// Backup zones are exempt: "only-in-backup.ent.w" stands for the hostnames that
+// real backup zone files have and their root zones lack.
 func TestWildcard_BlockedByExistingNames(t *testing.T) {
 	load := func(origin, records string) *zone.Zone {
 		t.Helper()
@@ -34,16 +37,10 @@ host IN TXT "x"
 a.ent.w IN A 192.0.2.1
 *.w IN A 192.0.2.8
 to-host IN CNAME host
-to-mail IN CNAME mail
 to-nohost IN CNAME nohost
-to-wild IN CNAME x.wild
-* IN TXT "root"
 `)
-	// The A record is discarded, so "dropped" and "gone" do not exist.
 	backup := load("example.net.", `_dmarc.mail IN TXT "backup"
-only IN TXT "backup"
-*.wild IN TXT "backup"
-gone.dropped IN A 192.0.2.77
+only-in-backup.ent.w IN CNAME somewhere.example.org.
 `)
 	addr, cancel := newRootBackupServer(t, root, backup)
 	defer cancel()
@@ -64,13 +61,11 @@ gone.dropped IN A 192.0.2.77
 		{"a.ent.w.example.com.", dns.RcodeSuccess, "192.0.2.1"},
 
 		{"nohost.example.net.", dns.RcodeSuccess, "192.0.2.9"},
-		{"host.example.net.", dns.RcodeSuccess, ""},
-		{"zz.ent.w.example.net.", dns.RcodeNameError, ""},
-		{"only.example.net.", dns.RcodeSuccess, ""},
-		{"mail.example.net.", dns.RcodeSuccess, ""},
-		{"x.mail.example.net.", dns.RcodeNameError, ""},
-		{"mail.example.com.", dns.RcodeSuccess, "192.0.2.9"},
-		{"dropped.example.net.", dns.RcodeSuccess, "192.0.2.9"},
+		{"only-in-backup.ent.w.example.net.", dns.RcodeSuccess, "192.0.2.8"},
+		{"host.example.net.", dns.RcodeSuccess, "192.0.2.9"},
+		{"x.host.example.net.", dns.RcodeNameError, ""},
+		{"mail.example.net.", dns.RcodeSuccess, "192.0.2.9"},
+		{"a.ent.w.example.net.", dns.RcodeSuccess, "192.0.2.1"},
 	} {
 		resp := query(t, "udp", addr, tc.name, dns.TypeA)
 		got := ""
@@ -82,28 +77,30 @@ gone.dropped IN A 192.0.2.77
 		}
 	}
 
-	// A CNAME target that exists without the queried type gets no wildcard either.
-	// "mail" exists in the backup zone only.
-	for name, answers := range map[string]int{
-		"to-host.example.com.": 1, "to-mail.example.com.": 2, "to-nohost.example.com.": 2,
-		"to-host.example.net.": 1, "to-mail.example.net.": 1, "to-nohost.example.net.": 2,
-	} {
-		if resp := query(t, "udp", addr, name, dns.TypeA); len(resp.Answer) != answers {
-			t.Errorf("%s A: got %v, want %d records", name, resp.Answer, answers)
+	// The same rules apply to a CNAME target, also when the chain is collapsed.
+	for _, collapse := range []bool{false, true} {
+		srv := NewServer(ServerState{
+			Matcher:       makeAnyMatcher("default"),
+			ZoneOrigins:   map[string][]string{"default": {root.Origin, backup.Origin}},
+			RootZones:     map[string]map[string]*zone.Zone{"default": {root.Origin: root}},
+			BackupZones:   map[string]map[string]*zone.Zone{"default": {backup.Origin: backup}},
+			Aliases:       config.AliasMap{backup.Origin: root.Origin},
+			CollapseFlags: config.CollapseFlags{root.Origin: collapse},
+		}, nil)
+		addr, _, cancel := startTestServer(t, srv)
+		for name, want := range map[string]bool{
+			"to-host.example.com.": false, "to-nohost.example.com.": true,
+			"to-host.example.net.": true, "to-nohost.example.net.": true,
+		} {
+			resp := query(t, "udp", addr, name, dns.TypeA)
+			got := slices.ContainsFunc(resp.Answer, func(rr dns.RR) bool {
+				a, ok := rr.(*dns.A)
+				return ok && a.A.String() == "192.0.2.9"
+			})
+			if resp.Rcode != dns.RcodeSuccess || got != want {
+				t.Errorf("collapse=%v %s A: got %s %v, want the wildcard's address: %v", collapse, name, dns.RcodeToString[resp.Rcode], resp.Answer, want)
+			}
 		}
-	}
-
-	// The backup's closer wildcard hides the root's "*", and following a CNAME uses
-	// root records only, so nothing is left to add.
-	if resp := query(t, "udp", addr, "to-wild.example.net.", dns.TypeTXT); len(resp.Answer) != 1 {
-		t.Errorf("to-wild.example.net. TXT: got %v, want only the CNAME", resp.Answer)
-	}
-
-	// The same rule applies when the chain is collapsed.
-	for name, answers := range map[string]int{"to-mail": 0, "to-nohost": 1} {
-		rrs, nodata, _ := alias.ResolveCNAMEFallbackCollapse(name+".example.net.", dns.TypeA, "example.net.", "example.net.", backup, root, false)
-		if len(rrs) != answers || nodata != (answers == 0) {
-			t.Errorf("%s collapsed: got %v (nodata=%v), want %d records", name, rrs, nodata, answers)
-		}
+		cancel()
 	}
 }

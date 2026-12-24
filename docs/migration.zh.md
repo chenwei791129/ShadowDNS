@@ -22,7 +22,7 @@ ShadowDNS 直接讀取既有的 BIND `named.conf` —— 不需轉換格式、�
 
 ### 載入時被容忍或忽略的構造
 
-ShadowDNS 把遇到的每個構造分類到四個層級之一 —— **silent**、**INFO**、**WARN**、**fail-closed（fatal）**。BIND 設定中會帶有 ShadowDNS 不處理的指令（recursion 設定、DNSSEC 選項、`type slave` / `type forward` zone、`key` / `controls` / `acl` 區塊、view 範圍的存取控制）。ShadowDNS 不會因此拒絕啟動，而是**容忍**這些構造：不支援的 zone type 與 recursion 家族指令被丟棄並記 INFO，view／zone 範圍的存取控制指令被丟棄並記 WARN，其餘多數未識別的區塊則被靜默消化。只有真正的語法錯誤與少數結構衝突（格式錯誤的 `geoip asnum`、view 區塊與頂層 zone 混用、view 用 `geoip` 規則但未設 `geoip-directory`）才會 fatal。
+ShadowDNS 把遇到的每個構造分類到四個層級之一 —— **silent**、**INFO**、**WARN**、**fail-closed（fatal）**。BIND 設定中會帶有 ShadowDNS 不處理的指令（recursion 設定、DNSSEC 選項、`type slave` / `type forward` zone、`key` / `controls` 區塊、view 範圍的存取控制）。ShadowDNS 不會因此拒絕啟動，而是**容忍**這些構造：不支援的 zone type 與 recursion 家族指令被丟棄並記 INFO，view／zone 範圍的存取控制指令被丟棄並記 WARN，其餘多數未識別的區塊則被靜默消化。只有真正的語法錯誤與少數結構衝突（格式錯誤的 `geoip asnum`、view 區塊與頂層 zone 混用、view 用 `geoip` 規則但未設 `geoip-directory`、view 使用未定義或成環的 `acl`）才會 fatal。
 
 完整的逐層分類與逐指令摘要見 [named.conf 相容性](configuration/named-conf.md#分層容忍契約)頁。對你的生產設定跑 `--dry-run`，即可看到 ShadowDNS 究竟跳過哪些指令、各記在哪個層級（見下方 Phase 0）。
 
@@ -33,6 +33,7 @@ ShadowDNS 把遇到的每個構造分類到四個層級之一 —— **silent**�
 
 - **委派：** ShadowDNS 不回傳 referral。已委派子 zone 底下的名稱，與上層 zone 的其他名稱處理方式相同：依上層 zone 中的紀錄（例如 glue）或 wildcard 回應，否則回應 NXDOMAIN 或 NODATA。
 - **CNAME 與其他紀錄並存：** 同一名稱（包括 zone apex）可同時有 CNAME 與其他類型的紀錄，不會觸發警告。ShadowDNS 會優先回傳指定類型的紀錄，找不到時才回傳 CNAME。啟用 [CNAME 鏈收合](guides/cname-chain-collapsing.md)時，CNAME 本身可能會隱藏。
+- **備援 zone 的 wildcard：** 名稱已有其他類型的紀錄，或僅因下層名稱而存在時，仍可能得到 wildcard 答案，BIND 則回應 NODATA。僅因下層名稱而存在的名稱，其下不存在的名稱也可能得到 wildcard 答案，BIND 則回應 NXDOMAIN。其他 zone 與 BIND 相同。見 [Zone Aliasing 原理](guides/zone-aliasing.md)。
 - **大型 UDP 回應：** 回應超過 client 宣告的 EDNS 大小（沒有 EDNS 時為 512 bytes）就會截斷並設 TC=1，client 必須改用 TCP 重試。
 - **無效的選項：** `version`、`minimal-responses` 等設定可以載入，但不會生效。請見[支援的 options 指令](configuration/named-conf.md#支援的-options-指令)。
 
@@ -44,7 +45,7 @@ ShadowDNS 的存取控制模型與 BIND 有一個切換前必須內化的差異�
 - **全域 `options` 中的 `allow-transfer { ... };` 是 ShadowDNS 會執行的 AXFR ACL。** 只有清單中的來源 IP 能取得 AXFR，其餘一律收到 REFUSED。空清單則拒絕所有傳送。清單只接受 IP 位址與 CIDR；`none`、`any` 與 ACL 名稱會讓啟動失敗。適用前提的 slave IP 清單、Phase 2 的 AXFR 檢查與疑難排解 FAQ 都以此為前提。
 - **view 與 zone 範圍的 `allow-query` / `allow-recursion` / `allow-transfer` 不會被強制。** 這類指令在載入時會被丟棄 —— view 範圍的會記 WARN 並附「does not enforce」訊息，zone 範圍的則靜默跳過。兩者對 ACL 都無作用：ShadowDNS 完全不以 client ACL 限制**查詢**應答，只要 client 經 `match-clients` 命中某 view，該 view 的 zone 就會被服務。若你的 BIND 部署靠 view 範圍的 `allow-query` 對特定 client 隱藏 zone，請改用 `match-clients` 複製該邊界（讓該 client 落在不含那些 zone 的 view），而非期待 `allow-query` 被遵守。
 
-fail-closed doctrine 仍套用於 view 選擇：無法評估的 `match-clients` 元素（未知 token、未定義 `acl`）永遠不會命中，因此只含這類元素的 view 不服務任何 client。位於排除條件內的失效規則則是例外，見 [Fail-closed doctrine](configuration/named-conf.md#fail-closed-doctrine)。
+View 的選擇方式與 BIND 相同：view 使用未定義或成環的 `acl` 時，啟動會失敗。見 [Fail-closed doctrine](configuration/named-conf.md#fail-closed-doctrine)。
 
 ---
 
@@ -175,7 +176,7 @@ fail-closed doctrine 仍套用於 view 選擇：無法評估的 `match-clients` 
 ### Phase 2：Slave 切換
 
 !!! warning "切換前請先檢查 zone transfer"
-    紀錄超過 64 KiB 的 zone 無法傳送，備援 zone 也不會送出 NOTIFY。見 [SOA 繼承與 zone transfer](guides/zone-aliasing.md#soa-繼承與-zone-transfer)。
+    備援 zone 不會送出 NOTIFY，部分備援覆寫紀錄也不會出現在傳送內容中。見 [SOA 繼承與 zone transfer](guides/zone-aliasing.md#soa-繼承與-zone-transfer)。
 
 **目標**：讓管理系統正式產出 `shadowdns.yaml` 的 `aliases:` 區段，逐台將 BIND slave 的 master 指向 ShadowDNS，驗證 AXFR 同步正確。
 
@@ -702,10 +703,12 @@ mmdb 檔在每次 SIGHUP reload 都會重新開啟（見 [GeoIP 資料庫說明]
 
    ```bash
    dpkg-deb -x shadowdns_<new-version>_amd64.deb /tmp/shadowdns-new
-   /tmp/shadowdns-new/usr/bin/shadowdns --dry-run \
+   sudo -u shadowdns /tmp/shadowdns-new/usr/bin/shadowdns --dry-run \
        --named-conf /etc/shadowdns/named.conf \
        --config     /etc/shadowdns/shadowdns.yaml
    ```
+
+   請以服務使用者執行（即 unit 中的 `User=`）。Dry-run 會開啟 query log，不存在時會建立；若檔案由 root 擁有，服務可能無法啟動。從 v0.28.0 或更早版本升級後，引入檔案中的 `logging{}` 會開始生效，升級前請先檢查該設定與磁碟空間。
 
    `--dry-run` 語意見 [docs/benchmark.md](benchmark.md)。任何 parse error、不支援的 flag、schema 不相容都在這一步暴露。**dry-run 失敗就停止升級**——因為尚未安裝任何東西，不需要回滾，直接調查相容性問題。
 

@@ -22,7 +22,7 @@ Point `--named-conf` straight at your live BIND configuration:
 
 ### What is tolerated or ignored on load
 
-ShadowDNS classifies every construct it encounters into one of four tiers — **silent**, **INFO**, **WARN**, or **fail-closed (fatal)**. A BIND config carries directives ShadowDNS does not act on (recursion settings, DNSSEC options, `type slave` / `type forward` zones, `key` / `controls` / `acl` blocks, view-scope access control). Rather than refusing to start, ShadowDNS **tolerates** these: unsupported zone types and recursion-family directives are dropped and logged at INFO, view/zone-scope access-control directives are dropped and logged at WARN, and most other unrecognized blocks are consumed silently. Only genuine syntax errors and a handful of structural conflicts (a malformed `geoip asnum`, mixing `view` blocks with top-level zones, `geoip-directory` unset while a view uses `geoip` rules) are fatal.
+ShadowDNS classifies every construct it encounters into one of four tiers — **silent**, **INFO**, **WARN**, or **fail-closed (fatal)**. A BIND config carries directives ShadowDNS does not act on (recursion settings, DNSSEC options, `type slave` / `type forward` zones, `key` / `controls` blocks, view-scope access control). Rather than refusing to start, ShadowDNS **tolerates** these: unsupported zone types and recursion-family directives are dropped and logged at INFO, view/zone-scope access-control directives are dropped and logged at WARN, and most other unrecognized blocks are consumed silently. Only genuine syntax errors and a handful of structural conflicts (a malformed `geoip asnum`, mixing `view` blocks with top-level zones, `geoip-directory` unset while a view uses `geoip` rules, a view that uses an undefined or cyclic `acl`) are fatal.
 
 The full tier-by-tier classification and the per-directive summary live on the [named.conf Compatibility](configuration/named-conf.md#tiered-tolerance-contract) page. Run `--dry-run` against your production config to see exactly which directives ShadowDNS skips and at what level (see Phase 0 below).
 
@@ -33,6 +33,7 @@ The full tier-by-tier classification and the per-directive summary live on the [
 
 - **Delegations:** ShadowDNS does not return referrals. It answers names below a delegated child zone like any other name in the parent zone: from records there, such as glue, or a wildcard, and otherwise with NXDOMAIN or NODATA.
 - **CNAME alongside other records:** a name, including the zone apex, can have a CNAME and other record types without a warning. ShadowDNS returns the requested type if present, otherwise the CNAME. With [CNAME chain collapsing](guides/cname-chain-collapsing.md) on, the CNAME itself may be hidden.
+- **Wildcards in backup zones:** a name that exists, with records of other types or only because of names below it, can still get a wildcard answer where BIND returns NODATA. The same goes for names below one that exists only that way, where BIND returns NXDOMAIN. Other zones follow BIND. See [Zone Aliasing Internals](guides/zone-aliasing.md).
 - **Large UDP answers:** an answer larger than the client's EDNS size, or 512 bytes without EDNS, is truncated with TC=1 and the client must retry over TCP.
 - **Unused options:** settings such as `version` and `minimal-responses` load but have no effect; see [Supported options directives](configuration/named-conf.md#supported-options-directives).
 
@@ -44,7 +45,7 @@ ShadowDNS's access-control model differs from BIND's in one way operators must i
 - **Global `options` enforces `allow-transfer { ... };` as the AXFR ACL.** Only listed source IPs can receive AXFR. All others get REFUSED, and an empty list denies all. Use only IP addresses and CIDR prefixes; `none`, `any` and ACL names stop startup. The slave-IP list in Prerequisites, Phase 2 AXFR checks and troubleshooting FAQ all assume this behavior.
 - **View- and zone-scope `allow-query` / `allow-recursion` / `allow-transfer` are NOT enforced.** Such directives are dropped on load — a view-scope occurrence is logged at WARN with a "does not enforce" message, while a zone-scope occurrence is skipped silently. Either way the ACL has no effect: ShadowDNS does not restrict *query* answering by client ACL at all, so if a client matches a view via `match-clients`, that view's zones are served. If your BIND deployment relies on a view-scope `allow-query` to hide zones from certain clients, replicate that boundary with `match-clients` (so the client lands in a view that does not contain those zones) rather than expecting `allow-query` to be honored.
 
-The fail-closed doctrine still applies to view selection: an unevaluable `match-clients` element (unknown token, undefined `acl`) never matches, so a view made up only of such elements serves nothing. Broken rules inside an exclusion are an exception; see [Fail-closed doctrine](configuration/named-conf.md#fail-closed-doctrine).
+View selection follows BIND: a view that uses an undefined or cyclic `acl` stops startup. See [Fail-closed doctrine](configuration/named-conf.md#fail-closed-doctrine).
 
 ---
 
@@ -175,7 +176,7 @@ Before starting any cutover work, confirm each of the following environment cond
 ### Phase 2: Slave Cutover
 
 !!! warning "Check transfers before cutover"
-    A zone whose records exceed 64 KiB cannot be transferred, and backup zones do not send NOTIFY. See [SOA Inheritance and Zone Transfers](guides/zone-aliasing.md#soa-inheritance-and-zone-transfers).
+    Backup zones do not send NOTIFY, and some backup overrides are missing from transfers. See [SOA Inheritance and Zone Transfers](guides/zone-aliasing.md#soa-inheritance-and-zone-transfers).
 
 **Goal**: Have the management system officially generate the `aliases:` section of `shadowdns.yaml`, point the BIND slaves' master to ShadowDNS one host at a time, and verify AXFR synchronization is correct.
 
@@ -705,10 +706,12 @@ Prerequisite: **at least 2 production instances deployed**. A single-instance de
 
    ```bash
    dpkg-deb -x shadowdns_<new-version>_amd64.deb /tmp/shadowdns-new
-   /tmp/shadowdns-new/usr/bin/shadowdns --dry-run \
+   sudo -u shadowdns /tmp/shadowdns-new/usr/bin/shadowdns --dry-run \
        --named-conf /etc/shadowdns/named.conf \
        --config     /etc/shadowdns/shadowdns.yaml
    ```
+
+   Run it as the service user (`User=` in the unit). A dry run opens the query log and creates it if needed, and a log file owned by root can stop the service from starting. After upgrading from v0.28.0 or earlier, `logging{}` in included files takes effect; check it, and the free disk space, before you upgrade.
 
    For `--dry-run` semantics see [docs/benchmark.md](benchmark.md). Any parse error, unsupported flag, or schema incompatibility surfaces at this step. **If the dry run fails, stop the upgrade** — nothing has been installed yet, so no rollback is needed; just investigate the compatibility issue.
 

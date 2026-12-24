@@ -4,23 +4,22 @@ ShadowDNS reads your existing BIND `named.conf` directly — no format conversio
 
 ## Tiered tolerance contract
 
-ShadowDNS is a **drop-in** reader of a BIND `named.conf`: it loads any syntactically valid configuration and reacts to each construct at one of four tiers, so the behavior is predictable rather than discovered by trial. The governing principle is **fail-closed** — when ShadowDNS cannot evaluate an access rule, it treats the rule in the restrictive direction, with [one exception](#fail-closed-doctrine).
+ShadowDNS reads BIND `named.conf` directly and handles each construct at one of four tiers. View selection is **fail-closed**: ShadowDNS refuses to start if it [cannot evaluate a view's access rules](#fail-closed-doctrine).
 
 | Tier | What ShadowDNS does | Representative constructs |
 |------|---------------------|---------------------------|
 | **Silent** (DEBUG / no log) | Consumes and ignores the construct without operator-visible noise | Unrecognized non-access-control, non-control-plane directives at top level or view scope (`masters`, `dnssec-enable`, …); access-control directives inside a `zone` block (skipped, still not enforced); query logging disabled via a built-in channel (`default_syslog`, `null`, …) |
 | **INFO** | Skips and logs once at INFO — informational, usually no action required | Recursion-family directives (`recursion`, `forwarders`, `dnssec-validation`); a zone whose `type` is not `master`, including the synonym `primary` (dropped, `file` never opened; change `primary` to `master` to serve the zone) |
-| **WARN** | Skips/drops and logs at WARN — review recommended | Access-control directives at **top level or view scope** (`allow-query`, `allow-recursion`, `allow-transfer`, `allow-update`, `allow-notify`, `blackhole`) with a "does not enforce" message; control-plane / security directives ShadowDNS does not implement (`controls`, `key`, `server`, `statistics-channels`, `trusted-keys`, `managed-keys`, `trust-anchors`) with a "has no effect" message; an unknown `match-clients` token (dropped, fail-closed); an undefined or cyclic `acl` reference (fail-closed); an `acl` defined with a reserved built-in name (`any`/`none`/`localhost`/`localnets`, ignored — references resolve to the built-in); a directive that is a one-edit misspelling of a structural keyword (`view`, `zone`, `options`, …), skipped with a suggested correction; a duplicate `acl` / `options` / top-level-zone name (last wins); an unsupported `listen-on` token; `qps-scale` and a view-scope `rate-limit`; a non-last `any` view |
-| **fail-closed (fatal)** | Aborts startup with an error, citing the file and line when known | Genuine syntax errors (unbalanced brace, missing `;`, unterminated block); a malformed `geoip asnum` value (no leading `AS<number>`); a `geoip country` code that is not a 2-letter ISO 3166-1 code; `geoip-directory` unset while a view uses `geoip` rules; mixing `view` blocks with top-level zones; anything other than an IP or CIDR in options-scope `allow-transfer` or `exempt-clients`; an `include` cycle; a root zone without an SOA record |
+| **WARN** | Logs a WARN and continues loading — review recommended | Access-control directives at **top level or view scope** (`allow-query`, `allow-recursion`, `allow-transfer`, `allow-update`, `allow-notify`, `blackhole`) with a "does not enforce" message; control-plane / security directives ShadowDNS does not implement (`controls`, `key`, `server`, `statistics-channels`, `trusted-keys`, `managed-keys`, `trust-anchors`) with a "has no effect" message; an undefined or cyclic reference in an `acl` that no view uses; an `acl` defined with a reserved built-in name (`any`/`none`/`localhost`/`localnets`, ignored — references resolve to the built-in); a directive that is a one-edit misspelling of a structural keyword (`view`, `zone`, `options`, …), skipped with a suggested correction; a duplicate `acl` / `options` / `logging` / top-level-zone name (last wins); an unsupported `listen-on` token; `qps-scale` and a view-scope `rate-limit`; a non-last `any` view |
+| **fail-closed (fatal)** | Aborts startup with an error, citing the file and line when known | Genuine syntax errors (unbalanced brace, missing `;`, unterminated block); a malformed `geoip asnum` value (no leading `AS<number>`); a `geoip country` code that is not a 2-letter ISO 3166-1 code; `geoip-directory` unset while a view uses `geoip` rules; a view that uses an undefined or cyclic `acl`; mixing `view` blocks with top-level zones; anything other than an IP or CIDR in options-scope `allow-transfer` or `exempt-clients`; an `include` cycle; a root zone without an SOA record |
 
 In `options`, ShadowDNS logs unrecognized directives at WARN (`unknown option in options block`) and skips them. These include `forwarders`, `dnssec-validation`, `dnssec-enable` and `allow-query`. The Silent and INFO tiers above apply at top level or view scope. If there are multiple `options` blocks, the last replaces all earlier blocks without merging them.
 
 ### Fail-closed doctrine
 
-The fail-closed doctrine governs the WARN tier specifically: when an access-control element of a `match-clients` list (or an `acl` body) cannot be evaluated — an unknown token, a reference to an undefined named ACL, or a reference cycle — a **positive** element is dropped and treated as **never-matching**, never as **match-all**. A **negated** unevaluable element (e.g. `!undefined-acl`) is instead replaced by a marker that rejects every client reaching that position: dropping it outright would let a following `any` match everyone. Elements before it still apply. The same replacement applies to a **negated reference whose acl resolves to an empty list** — whether that acl was declared empty or emptied because its own members were dropped fail-closed — since a silently discarded exclusion would likewise widen the list. A view built entirely from unevaluable elements therefore serves nothing rather than matching everyone.
+Skipping a client matching rule could change who sees a view. As in BIND, a view that uses an undefined ACL or an ACL that refers back to itself, directly or through other ACLs, therefore stops startup and `--dry-run`. The error names the ACL and the file and line where the view or ACL that refers to it begins. A misspelled word in `match-clients`, such as `anny`, is read as an ACL name and has the same effect. If this happens on SIGHUP, the running configuration stays in service.
 
-!!! warning "Broken rules inside an exclusion can widen access"
-    The rejecting marker protects only the list it is in. A broken rule inside a negated ACL or nested group can shrink that exclusion. If `acl "blocked"` contains one valid address and one misspelled name, `! blocked; any;` still excludes the valid address, but admits the clients the misspelled name was meant to exclude. Resolve every WARN about an `acl` reference before relying on an exclusion.
+An ACL that no view uses cannot change access, so a broken reference in it only logs a WARN.
 
 The one access-control directive ShadowDNS **does** enforce is **options-scope `allow-transfer`**, which is the AXFR ACL (see [Migrating from BIND](../migration.md#access-control-model-differences) for the scope distinction). View- or zone-scope `allow-*` directives fall into the WARN tier above and are not enforced.
 
@@ -77,7 +76,7 @@ view "<name>" {
 | Nested group | `{ 192.0.2.0/24; 198.51.100.0/24; }` | the group's own ordered list |
 | Negation | `! 192.0.2.0/24` | inverts: a matching client is **rejected** |
 | `any` | `any` | every client (catch-all) |
-| `none` | `none` | no client |
+| `none` | `none` | matches and rejects every client, like `! any`; later elements in the same list are never reached |
 | `localhost` | `localhost` | the server's own addresses |
 | `localnets` | `localnets` | the networks attached to the server's interfaces |
 
@@ -115,8 +114,9 @@ view "external" {
 
 - An `acl` body uses the **same element grammar** as `match-clients` — including `geoip` rules, `!` negation, nested groups, the built-in ACLs, and references to other named ACLs.
 - A reference resolves to the named acl's list and is evaluated recursively; a leading `!` negates the whole reference.
-- **Undefined references are fail-closed:** a positive reference to a name with no `acl` definition is dropped with a WARN and never matches — the enclosing view serves nothing rather than matching everyone. A *negated* undefined reference (`!name`) is replaced by a rejecting marker instead of being dropped, so the exclusion it expressed cannot silently widen access. A negated reference whose acl resolves to an **empty** list (declared empty, or emptied because its members were themselves dropped) is replaced the same way, for the same reason.
-- A reference **cycle** (`a` → `b` → `a`) is broken with a WARN.
+- An ACL may be defined after its use, or in another included file.
+- An **undefined** reference or a reference **cycle** (`a` → `b` → `a`) stops startup if a view uses it. See [Fail-closed doctrine](#fail-closed-doctrine).
+- Excluding an empty ACL or group (`! { };`) excludes nobody.
 - A **duplicate** `acl` name keeps the **last** definition and logs a WARN.
 
 !!! note "`localhost` / `localnets` are resolved at load time"
@@ -160,7 +160,7 @@ The `directory "/etc/bind"` here is Debian-idiomatic (authoritative zone files a
 
 A top-level zone body follows the **exact same rules** as a zone inside a view: only `type master` is supported, and a relative `file` path keeps the same resolution semantics used during parsing.
 
-ShadowDNS resolves relative zone `file` paths against `options.directory` after loading all files, so declaration order does not matter. Relative paths in `logging{}` use `options.directory` only if `options` comes first.
+ShadowDNS resolves relative `file` paths in zones and `logging{}` against `options.directory` after loading all files, so declaration order does not matter. Without a `directory`, zone paths are relative to the file that declares the zone, and the query log path is relative to the working directory of the process.
 
 ### How the `_default` view is synthesized
 
@@ -223,7 +223,7 @@ ShadowDNS parses the standard `logging{}` block (`channel` settings `file`, `sev
 - Rotation is delegated to logrotate + SIGUSR1; BIND's built-in `versions`/`size` parameters are warned about and ignored.
 - SIGUSR1 reopens the query log file along with `--log-file`.
 - A SIGHUP reload re-applies `logging{}` changes: modifications to the path and `print-*` options take effect without a restart.
-- Only `logging{}` in the root `named.conf` takes effect. In an included file, the block must still be valid, but it is not applied and no warning says so.
+- `logging{}` may be in the root `named.conf` or in any included file. Each subsequent block replaces the previous one, and ShadowDNS logs a WARN with both locations. BIND refuses to start with multiple blocks.
 
 ### When query logging is active
 
@@ -283,7 +283,7 @@ include "named.conf.options";
 include "named.conf.local";
 ```
 
-`named.conf.options` holds the global `options` block. Keep `logging` in `named.conf` itself, because it is ignored in included files:
+`named.conf.options` holds the global `options` block, and `logging` if you use it:
 
 ```text
 // named.conf.options
