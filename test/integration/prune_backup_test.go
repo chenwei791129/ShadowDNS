@@ -38,7 +38,7 @@ func TestPruneBackup_NoCandidatesOnCleanFixture(t *testing.T) {
 }
 
 // TestPruneBackup_ApplyDeletesRedundantOverlayAndCreatesBak seeds the backup
-// file with a TXT that matches the root exactly, then runs the CLI with
+// file with an SRV that matches the root's answer, then runs the CLI with
 // --apply and verifies (a) the redundant record is gone, (b) the .bak holds
 // the pre-apply content verbatim, (c) included fragment files are left
 // untouched when they had no deletion candidates.
@@ -47,10 +47,10 @@ func TestPruneBackup_ApplyDeletesRedundantOverlayAndCreatesBak(t *testing.T) {
 	tmpDir := prepareFixture(t)
 
 	// Inject a redundant RRSet: root view-th's _sip._tcp SRV is
-	// "10 5 5060 sip.example.com.". Mirroring it into backup at the same
-	// relative owner makes the backup RRSet byte-equivalent to root's ⇒
-	// eligible for deletion under the overridable-type equality rule.
-	redundantSRV := `_sip._tcp IN SRV 10 5 5060 sip.example.com.`
+	// "10 5 5060 sip.example.com.", which the server answers as
+	// sip.backup.example. for the backup zone. The same target written out in
+	// the backup file adds nothing.
+	redundantSRV := `_sip._tcp IN SRV 10 5 5060 sip.backup.example.`
 	backupFile := filepath.Join(tmpDir, "db.backup.example-th")
 	injectLine(t, backupFile, "\n"+redundantSRV+"\n")
 	content, _ := os.ReadFile(backupFile)

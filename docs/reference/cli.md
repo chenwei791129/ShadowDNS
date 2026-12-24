@@ -56,12 +56,13 @@ Comparison logic:
 
 - For every `(view, backup-zone)` pair declared in `named.conf`, compares against the corresponding root zone in the same view.
 - If the view does not declare the root zone, the backup zone is still processed: every record except `TXT`, `MX`, `SRV`, `SOA` and the apex `NS` is flagged, and an INFO line reports `root-less mode`.
-- Non-overridable record types (everything except `TXT`/`MX`/`SRV`) are always flagged as redundant.
-- Overridable types are flagged only when the entire RRSet is identical to the root (ignoring TTL and ordering).
+- Non-overridable record types (everything except `TXT`/`MX`/`SRV`) are flagged as redundant, except in shared files as described below.
+- Overridable types are flagged only when the entire RRSet matches what the root would provide after rewriting names for the backup zone (ignoring TTL and ordering). With root `example.com` and backup `example.net`, `MX 10 mail.example.com.` in both zones is kept, because the root's record is answered as `mail.example.net.`.
 - The `SOA` and apex `NS` RRSets are always preserved, ensuring the zone file remains RFC 1035 valid.
 - A record that starts with whitespace takes the owner of the record above it. The command stops with an error when there is no such record in the same file, or when it would delete the line that names the owner but keep a record that depends on it. Write the owner out in that record.
 - With `--apply`, each rewritten file is replaced atomically, and the pre-rewrite copy is kept at `<path>.bak`. The replacement preserves the original file's owner (uid/gid) and permission bits, so a non-root daemon keeps read access after the rewrite. A backup path that is a symlink is refused with an error rather than being flattened into a regular file.
-- `$GENERATE` lines are kept without being compared, and an INFO line reports each one for manual review.
+- `$GENERATE` lines are kept without being compared. If one in the backup or root zone creates `TXT`, `MX` or `SRV` records, all records of that type in the backup zone are kept too. An INFO line reports each `$GENERATE` line in a backup zone for manual review.
+- Records in a file that a root or standalone zone also reads, for example through `$INCLUDE`, are kept. In a file read by several backup zones or views, `TXT`, `MX`, `SRV` and `NS` records are kept. A WARN names each such file that still contains redundant records.
 
 Before using `--apply`:
 
@@ -69,9 +70,6 @@ Before using `--apply`:
 - Rewriting a file also removes its blank lines and comment-only lines. The dry run does not list them.
 - An existing `<path>.bak` is overwritten. Copy it elsewhere if you need the original version.
 - Finding redundant records does not change the exit code. Read the output, one `file:start-end owner type rdata` line per record, or `no redundant records found`.
-
-!!! warning "Do not share an `$INCLUDE` file between a root zone and its backup zone"
-    `--apply` rewrites included files that contain backup records marked for deletion. If the root zone includes the same file, it loses those records too.
 
 ### shadowdns completion
 

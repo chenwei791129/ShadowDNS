@@ -240,10 +240,11 @@ Use an exact version tag or digest in production. See the [Installation guide](d
 
 `prune-backup` compares each `(view, backup-zone)` pair declared in
 `named.conf` against its root counterpart from the same view. Non-overridable
-record types (everything except `TXT`/`MX`/`SRV`) are always flagged; for
-overridable types, an entire RRSet is flagged only when it matches the root
-RRSet exactly (ignoring TTL and order). `SOA` and the apex `NS` RRSet are
-always retained so the zone file stays RFC 1035 valid. On `--apply`, each
+record types (everything except `TXT`/`MX`/`SRV`) are flagged; for
+overridable types, an entire RRSet is flagged only when the root would give the
+same answer for the backup zone (ignoring TTL and order). `SOA` and the apex `NS` RRSet are
+always retained so the zone file stays RFC 1035 valid. Files shared with other zones
+are [handled more carefully](docs/reference/cli.md#shadowdns-prune-backup). On `--apply`, each
 rewritten file is atomically replaced and the pre-change copy is kept at
 `<path>.bak`. Example dry-run:
 
