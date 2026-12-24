@@ -45,7 +45,7 @@ ShadowDNS's access-control model differs from BIND's in one way operators must i
 - **Global `options` enforces `allow-transfer { ... };` as the AXFR ACL.** Only listed source IPs can receive AXFR. All others get REFUSED, and an empty list denies all. Use only IP addresses and CIDR prefixes; `none`, `any` and ACL names stop startup. The slave-IP list in Prerequisites, Phase 2 AXFR checks and troubleshooting FAQ all assume this behavior.
 - **View- and zone-scope `allow-query` / `allow-recursion` / `allow-transfer` are NOT enforced.** Such directives are dropped on load — a view-scope occurrence is logged at WARN with a "does not enforce" message, while a zone-scope occurrence is skipped silently. Either way the ACL has no effect: ShadowDNS does not restrict *query* answering by client ACL at all, so if a client matches a view via `match-clients`, that view's zones are served. If your BIND deployment relies on a view-scope `allow-query` to hide zones from certain clients, replicate that boundary with `match-clients` (so the client lands in a view that does not contain those zones) rather than expecting `allow-query` to be honored.
 
-The fail-closed doctrine still applies to view selection: an unevaluable `match-clients` element (unknown token, undefined `acl`) never matches, so a view made up only of such elements serves nothing. Broken rules inside an exclusion are an exception; see [Fail-closed doctrine](configuration/named-conf.md#fail-closed-doctrine).
+View selection is fail-closed: an unevaluable `match-clients` element (unknown token, undefined `acl`) never widens access, even inside an exclusion. A view made up only of such elements serves no clients. See [Fail-closed doctrine](configuration/named-conf.md#fail-closed-doctrine).
 
 ---
 

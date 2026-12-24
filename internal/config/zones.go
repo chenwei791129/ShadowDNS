@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -847,62 +848,89 @@ func parseACL(lx *lexer, cfg *Config, path string, logger *zap.Logger) error {
 
 // resolveACLReferences resolves every named-acl reference (in acl bodies and in
 // view match-clients) to its target element list, after all files have loaded.
-// Undefined names are dropped (fail-closed, WARN); reference cycles are broken
-// (WARN); defined references gain a Sub pointer so the query hot path does no
-// map lookups.
+// References that cannot be evaluated are replaced fail-closed with a WARN (see
+// aclResolver); the others gain a Sub pointer so the query hot path does no map
+// lookups.
 func (cfg *Config) resolveACLReferences(logger *zap.Logger) {
-	r := &aclResolver{registry: cfg.ACLs, state: make(map[string]int8, len(cfg.ACLs)), logger: logger}
-	// Resolve in sorted name order so the edge cut to break a reference cycle is
-	// deterministic — map iteration order would otherwise vary the resolved
-	// structure (and its WARN logs) run-to-run for the same named.conf.
+	r := &aclResolver{
+		registry: cfg.ACLs,
+		resolved: make(map[aclUse][]Element, len(cfg.ACLs)),
+		warned:   make(map[string]bool),
+		logger:   logger,
+	}
+	// Sorted so that the WARN logs come in the same order on every run.
 	names := make([]string, 0, len(cfg.ACLs))
 	for name := range cfg.ACLs {
 		names = append(names, name)
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		r.resolveACL(name)
+		r.resolveACL(aclUse{name: name})
 	}
 	for i := range cfg.Views {
-		cfg.Views[i].MatchClients = r.resolveList(cfg.Views[i].MatchClients, cfg.Views[i].Name)
+		cfg.Views[i].MatchClients = r.resolveList(cfg.Views[i].MatchClients, cfg.Views[i].Name, false, false)
+	}
+	for _, name := range names {
+		cfg.ACLs[name] = r.resolved[aclUse{name: name}]
 	}
 }
 
-// aclResolver drives reference resolution with cycle detection.
+// aclResolver resolves lists so that an element that cannot be evaluated (an
+// undefined or cyclic reference, or a negated empty list) never widens access.
+//
+// Whether such an element would match is unknown, and the safe assumption
+// depends on what the list is for. A list that admits clients must accept only
+// those it certainly accepts. A list used as an exclusion must accept everyone it
+// might accept, or it would exclude too few. Each negation swaps the two, so an
+// acl can resolve differently for each use.
 type aclResolver struct {
-	registry map[string][]Element
-	state    map[string]int8 // 0 unvisited, 1 resolving, 2 done
+	registry map[string][]Element // as parsed; not modified while resolving
+	resolved map[aclUse][]Element
+	warned   map[string]bool // an acl resolved for both uses is reported once
 	logger   *zap.Logger
 }
 
-// resolveACL resolves the named acl's element list in place (storing the final,
-// filtered list back into the registry), so a later reference can point at it.
-func (r *aclResolver) resolveACL(name string) {
-	if r.state[name] != 0 {
-		return // done, or currently resolving (cycle handled at the ref site)
-	}
-	r.state[name] = 1
-	r.registry[name] = r.resolveList(r.registry[name], name)
-	r.state[name] = 2
+// aclUse is an acl together with what it is used for.
+type aclUse struct {
+	name      string
+	excluding bool
 }
 
-// rejectAllElement is the fail-closed replacement for a negated element that can
-// never fire — an undefined or cyclic reference, a reference to an acl that
-// resolved to empty, or a group whose entire content was dropped. A negated
-// element is an exclusion; simply dropping it would WIDEN
-// the list (a following `any` would then accept everyone), violating the
-// matcher's "a reduced rule set can only narrow, never widen" contract. `!any`
-// always fires and rejects, so it narrows the list to match no client.
-var rejectAllElement = Element{Kind: ElemAny, Negated: true}
+func (r *aclResolver) resolveACL(use aclUse) []Element {
+	if elems, ok := r.resolved[use]; ok {
+		return elems
+	}
+	elems := r.resolveList(r.registry[use.name], use.name, true, use.excluding)
+	r.resolved[use] = elems
+	return elems
+}
 
-// resolveList resolves references and nested groups within elems, returning a
-// filtered list. A POSITIVE undefined/cyclic reference is dropped (fail-closed:
-// it never matches). A NEGATED undefined/cyclic reference — a negated reference
-// to an acl that resolved to empty — or a negated group reduced to empty — is
-// replaced by rejectAllElement instead of being dropped, so the lost exclusion
-// narrows rather than widens the list. scope names the enclosing acl or view for
-// the WARN.
-func (r *aclResolver) resolveList(elems []Element, scope string) []Element {
+// inCycle reports whether a reference to acl target, made inside acl from, is part
+// of a reference cycle. Every such reference is unevaluable, for both uses of the
+// acl: cutting the cycle wherever resolution happens to meet it could trust in one
+// use what was given up on in the other.
+func (r *aclResolver) inCycle(from, target string) bool {
+	seen := map[string]bool{}
+	var refersBack func(elems []Element) bool
+	refersBack = func(elems []Element) bool {
+		return slices.ContainsFunc(elems, func(el Element) bool {
+			switch {
+			case el.Kind == ElemGroup:
+				return refersBack(el.Sub)
+			case el.Kind != ElemRef || seen[el.RefName]:
+				return false
+			}
+			seen[el.RefName] = true
+			return el.RefName == from || refersBack(r.registry[el.RefName])
+		})
+	}
+	return target == from || refersBack(r.registry[target])
+}
+
+// resolveList returns elems with references and nested groups resolved. excluding
+// tells whether the list is used as an exclusion. scope names the enclosing acl
+// or view for the WARN; inACL tells which, as an acl and a view may share a name.
+func (r *aclResolver) resolveList(elems []Element, scope string, inACL, excluding bool) []Element {
 	if !listNeedsResolution(elems) {
 		// No references or nested groups: nothing to resolve, no element to drop
 		// or replace. Return the input untouched to avoid a needless copy.
@@ -910,45 +938,57 @@ func (r *aclResolver) resolveList(elems []Element, scope string) []Element {
 	}
 	var out []Element
 	for _, el := range elems {
+		asExclusion := excluding != el.Negated
+		reason := ""
 		switch el.Kind {
 		case ElemRef:
-			if _, ok := r.registry[el.RefName]; !ok {
-				out = appendUnevaluableRef(out, el, scope, "reference to undefined acl", r.logger)
-				continue
+			use := aclUse{name: el.RefName, excluding: asExclusion}
+			raw, defined := r.registry[el.RefName]
+			switch {
+			case !defined:
+				reason = "reference to undefined acl"
+			case inACL && r.inCycle(scope, el.RefName):
+				reason = "acl reference cycle"
+			case el.Negated && len(raw) == 0:
+				reason = "exclusion of an empty acl"
+			default:
+				el.Sub = r.resolveACL(use)
 			}
-			if r.state[el.RefName] == 1 {
-				out = appendUnevaluableRef(out, el, scope, "acl reference cycle", r.logger)
-				continue
-			}
-			r.resolveACL(el.RefName)
-			el.Sub = r.registry[el.RefName]
-			if el.Negated && len(el.Sub) == 0 {
-				// A negated reference to an acl that resolved to empty — whether
-				// declared empty (`acl x {};`) or emptied because its own members
-				// were dropped fail-closed — can never fire. Dropping the
-				// exclusion would WIDEN the list (a following `any` would then
-				// accept everyone), so keep it fail-closed exactly like a negated
-				// empty group below (see rejectAllElement).
-				r.logger.Sugar().Warnw("negated match-clients reference to an empty acl cannot exclude anything; rejecting the whole list (fail-closed)",
-					"token", el.RefName, "scope", scope)
-				out = append(out, rejectAllElement)
-				continue
-			}
-			out = append(out, el)
 		case ElemGroup:
-			el.Sub = r.resolveList(el.Sub, scope)
 			if el.Negated && len(el.Sub) == 0 {
-				// A negated group reduced to empty can never fire; keep the
-				// exclusion fail-closed instead of letting it widen the list.
-				out = append(out, rejectAllElement)
-				continue
+				reason = "exclusion of an empty group"
+			} else {
+				el.Sub = r.resolveList(el.Sub, scope, inACL, asExclusion)
 			}
+		}
+		if reason == "" {
 			out = append(out, el)
-		default:
-			out = append(out, el)
+			continue
+		}
+		r.warn(reason, el.RefName, scope, inACL)
+		// Assume the worst: an admitting list loses what the element might have
+		// admitted, or rejects from here on if it might have rejected. An
+		// excluding list does the opposite.
+		if asExclusion {
+			out = append(out, Element{Kind: ElemAny, Negated: el.Negated})
 		}
 	}
 	return out
+}
+
+// warn logs an element that cannot be evaluated, once per place it appears in.
+func (r *aclResolver) warn(reason, token, scope string, inACL bool) {
+	scopeType := "view"
+	if inACL {
+		scopeType = "acl"
+	}
+	key := strings.Join([]string{reason, token, scope, scopeType}, "\x00")
+	if r.warned[key] {
+		return
+	}
+	r.warned[key] = true
+	r.logger.Sugar().Warnw("match-clients "+reason+" cannot be evaluated; rejecting every client it could affect (fail-closed)",
+		"token", token, "scope", scope, "scope_type", scopeType)
 }
 
 // listNeedsResolution reports whether elems contains any reference or nested
@@ -961,22 +1001,6 @@ func listNeedsResolution(elems []Element) bool {
 		}
 	}
 	return false
-}
-
-// appendUnevaluableRef logs a dropped reference and appends its fail-closed
-// replacement (if any) to out. A positive reference is dropped (nothing
-// appended); a negated reference is replaced by rejectAllElement so the lost
-// exclusion narrows the list rather than widening it. reason is the human phrase
-// for the WARN ("reference to undefined acl" / "acl reference cycle").
-func appendUnevaluableRef(out []Element, el Element, scope, reason string, logger *zap.Logger) []Element {
-	if el.Negated {
-		logger.Sugar().Warnw("negated match-clients "+reason+" cannot be evaluated; rejecting the whole list (fail-closed)",
-			"token", el.RefName, "scope", scope)
-		return append(out, rejectAllElement)
-	}
-	logger.Sugar().Warnw("dropping match-clients "+reason+" (fail-closed: it never matches)",
-		"token", el.RefName, "scope", scope)
-	return out
 }
 
 // ---------------------------------------------------------------------------
