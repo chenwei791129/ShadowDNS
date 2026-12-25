@@ -34,6 +34,7 @@ ShadowDNS 把遇到的每個構造分類到四個層級之一 —— **silent**�
 - **委派：** ShadowDNS 不回傳 referral。已委派子 zone 底下的名稱，與上層 zone 的其他名稱處理方式相同：依上層 zone 中的紀錄（例如 glue）或 wildcard 回應，否則回應 NXDOMAIN 或 NODATA。
 - **CNAME 與其他紀錄並存：** 同一名稱（包括 zone apex）可同時有 CNAME 與其他類型的紀錄，不會觸發警告。ShadowDNS 會優先回傳指定類型的紀錄，找不到時才回傳 CNAME。啟用 [CNAME 鏈收合](guides/cname-chain-collapsing.md)時，CNAME 本身可能會隱藏。
 - **備援 zone 的 wildcard：** 名稱已有其他類型的紀錄，或僅因下層名稱而存在時，仍可能得到 wildcard 答案，BIND 則回應 NODATA。僅因下層名稱而存在的名稱，其下不存在的名稱也可能得到 wildcard 答案，BIND 則回應 NXDOMAIN。其他 zone 與 BIND 相同。見 [Zone Aliasing 原理](guides/zone-aliasing.md)。
+- **備援 zone 的主機名稱：** 只有當 root 在同一名稱也有 A、AAAA 或 CNAME，且改寫後內容不同時，ShadowDNS 才會載入備援 zone 的這類紀錄。若非 wildcard 名稱中有以 `_` 開頭的 label，則一律載入其 CNAME。只存在於備援 zone 檔的名稱可能由 root zone 的 wildcard 回答。
 - **大型 UDP 回應：** 回應超過 client 宣告的 EDNS 大小（沒有 EDNS 時為 512 bytes）就會截斷並設 TC=1，client 必須改用 TCP 重試。
 - **無效的選項：** `version`、`minimal-responses` 等設定可以載入，但不會生效。請見[支援的 options 指令](configuration/named-conf.md#支援的-options-指令)。
 

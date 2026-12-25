@@ -151,7 +151,8 @@ func buildAliasRecords(rootZone, backupZone *zone.Zone, rootOrigin, backupOrigin
 		backupOwner := alias.RewriteName(owner, rootOrigin, backupOrigin)
 
 		// A CNAME override replaces everything the root has at this name.
-		if len(overrides) > 0 && dnsutil.Overridable(backupOwner, dns.TypeCNAME) {
+		ownsHost := backupZone.OwnsHost(backupOwner)
+		if ownsHost {
 			k := overrideKey(backupOwner, dns.TypeCNAME)
 			if ov, ok := overrides[k]; ok {
 				result = append(result, ov...)
@@ -178,6 +179,11 @@ func buildAliasRecords(rootZone, backupZone *zone.Zone, rootOrigin, backupOrigin
 				continue
 			}
 
+			// The backup zone's host records, added below, replace all of these.
+			if ownsHost && dnsutil.IsHostType(rrtype) {
+				continue
+			}
+
 			// Check for backup override when the type is overridable.
 			if dnsutil.OverridableTypes[rrtype] {
 				k := overrideKey(backupOwner, rrtype)
@@ -199,13 +205,14 @@ func buildAliasRecords(rootZone, backupZone *zone.Zone, rootOrigin, backupOrigin
 		}
 	}
 
-	// The overrides left have no root record of the same name and type. A name
+	// Remaining overrides are host records or have no matching root RRSet. A name
 	// with a CNAME cannot hold other records in a zone (RFC 1034 section 3.6.2),
 	// so an override there is left out; a secondary could reject the whole zone.
 	for _, k := range slices.Sorted(maps.Keys(overrides)) {
 		ov := overrides[k]
-		rootOwner := alias.RewriteQName(dnsutil.LookupKey(ov[0].Header().Name), backupOrigin, rootOrigin)
-		if len(rootZone.Lookup(rootOwner, dns.TypeCNAME)) > 0 {
+		backupOwner := dnsutil.LookupKey(ov[0].Header().Name)
+		rootOwner := alias.RewriteQName(backupOwner, backupOrigin, rootOrigin)
+		if !backupZone.OwnsHost(backupOwner) && len(rootZone.Lookup(rootOwner, dns.TypeCNAME)) > 0 {
 			skipped = append(skipped, ov[0])
 			continue
 		}

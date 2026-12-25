@@ -30,7 +30,7 @@ func runBackupClassify(t *testing.T, content string) *observer.ObservedLogs {
 		t.Fatalf("ParseFile error: %v", err)
 	}
 	logger, obs := newObserverLogger()
-	Classify(z, config.AliasMap{"backup.com.": "root.com."}, logger)
+	Classify(z, config.AliasMap{"backup.com.": "root.com."}, nil, logger)
 	return obs
 }
 
@@ -50,7 +50,7 @@ www IN TXT "hello"
 	aliases := config.AliasMap{} // root.com. is not in the alias map
 	logger, obs := newObserverLogger()
 
-	classified := Classify(z, aliases, logger)
+	classified := Classify(z, aliases, nil, logger)
 
 	if classified.Role != RoleRoot {
 		t.Errorf("Role: got %v, want RoleRoot", classified.Role)
@@ -90,7 +90,7 @@ mail IN MX 10 mail.root.com.
 	}
 	logger, obs := newObserverLogger()
 
-	classified := Classify(z, aliases, logger)
+	classified := Classify(z, aliases, nil, logger)
 
 	if classified.Role != RoleBackupOverride {
 		t.Errorf("Role: got %v, want RoleBackupOverride", classified.Role)
@@ -263,7 +263,7 @@ func TestFilterBackupRecords_NoSummaryWhenZeroDrops(t *testing.T) {
 	}
 
 	logger, obs := newObserverLogger()
-	Classify(z, config.AliasMap{"backup.com.": "root.com."}, logger)
+	Classify(z, config.AliasMap{"backup.com.": "root.com."}, nil, logger)
 
 	if n := obs.FilterMessage("backup-override zone: drop summary").Len(); n != 0 {
 		t.Errorf("summary entries with zero drops: got %d, want 0", n)
@@ -377,7 +377,7 @@ func TestClassify_BackupZone_EmptyOverrideSet(t *testing.T) {
 	logger, _ := newObserverLogger()
 
 	// Must not error, just classify.
-	classified := Classify(z, aliases, logger)
+	classified := Classify(z, aliases, nil, logger)
 
 	if classified.Role != RoleBackupOverride {
 		t.Errorf("Role: got %v, want RoleBackupOverride", classified.Role)

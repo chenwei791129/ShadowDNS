@@ -61,7 +61,17 @@ ShadowDNS 支援 CNAME wildcard 合成，並會改寫回應中的 owner name。
 
 除非啟用 [CNAME 鏈收合](cname-chain-collapsing.md)，否則 ShadowDNS 只在同一個 zone 內追蹤 CNAME，最多 8 筆。若目標位於其他 zone，即使該 zone 也由 ShadowDNS 服務，回應仍只包含 CNAME。
 
-ShadowDNS 會另外儲存備援 zone 檔提供的覆寫紀錄。TXT、MX、SRV 覆寫會取代 root 中名稱與類型相同的整組紀錄，wildcard 名稱也適用。只有非 wildcard 名稱中含有以 `_` 開頭的 label 時（例如 `selector._domainkey`），備援 zone 才能提供 CNAME。查詢與 AXFR 都會以這筆 CNAME 取代 root 在該名稱的所有紀錄。追蹤備援 zone 的 CNAME 時，ShadowDNS 會先檢查 zone 內的目標是否另有 CNAME 覆寫，沒有才接著查 root zone。
+ShadowDNS 會另外儲存備援 zone 檔提供的覆寫紀錄。TXT、MX、SRV 覆寫會取代 root 中名稱與類型相同的整組紀錄，wildcard 名稱也適用。
+
+A、AAAA 與 CNAME 紀錄在兩種情況下屬於覆寫紀錄：
+
+- 兩邊的 zone 檔在同一個名稱（包括 wildcard 名稱）都有這類紀錄，但內容不同。比較時會先改寫 root 紀錄中的名稱，並忽略 TTL。備援 zone 的紀錄會一併取代 root 的 A、AAAA 與 CNAME：若備援 zone 只有 A，即使 root 有 AAAA，查詢 AAAA 仍會得到 NODATA。
+- CNAME 位於非 wildcard 名稱，且名稱中有以 `_` 開頭的 label，例如 `selector._domainkey`。無論 root 有沒有這個名稱都適用。
+
+備援 zone 的 CNAME 會取代 root 在該名稱的所有紀錄，查詢與 AXFR 都一樣。CNAME 鏈經過的每個名稱都會套用所有覆寫：若 `www` 是指向 apex 的 CNAME，就會得到備援 zone 自己的 apex 位址。
+
+!!! warning "兩邊的檔案都要更新"
+    若只更新 root zone 檔的 A、AAAA 或 CNAME，沒有更新備援 zone 檔，兩邊的內容就會不同，備援 zone 會繼續使用舊值。
 
 ### In-Bailiwick Rewrite
 
@@ -92,7 +102,7 @@ RDATA 帶有網域名稱、但**不在**涵蓋清單內的 record type（例如 
 - NOTIFY 的目標位址**只取自同一 zone 內的 A 與 AAAA 紀錄**。沒有這類紀錄的 name server 會被跳過，並記錄 DEBUG。失敗時於 1、2、4 秒後重試，總時間最多 10 秒。
 
 !!! warning "已知的 AXFR 限制"
-    - 若 root zone 有 CNAME，查詢仍會取得同名的 TXT、MX、SRV 覆寫紀錄，但 AXFR 會略過這些紀錄，因為 CNAME 不能與其他同名紀錄並存。ShadowDNS 會依名稱和類型分組，每略過一組就記錄一筆 WARN。
+    - 若備援 zone 沿用 root zone 的 CNAME，查詢仍會取得同名的 TXT、MX、SRV 覆寫紀錄，但 AXFR 會略過這些紀錄，因為 CNAME 不能與其他同名紀錄並存。ShadowDNS 會依名稱和類型分組，每略過一組就記錄一筆 WARN。
 
 ## 設定範例
 

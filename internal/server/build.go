@@ -5,6 +5,7 @@ import (
 
 	"go.uber.org/zap"
 
+	"github.com/chenwei791129/ShadowDNS/internal/alias"
 	"github.com/chenwei791129/ShadowDNS/internal/config"
 	"github.com/chenwei791129/ShadowDNS/internal/transfer"
 	"github.com/chenwei791129/ShadowDNS/internal/view"
@@ -65,10 +66,22 @@ func BuildState(
 		seenOrigins := make([]string, 0, len(v.Zones))
 		seenSet := make(map[string]bool, len(v.Zones))
 
-		for _, z := range v.Zones {
+		// Backup zones are compared with their root zone, so root zones come first.
+		zones := make([]config.Zone, 0, len(v.Zones))
+		for _, wantBackup := range []bool{false, true} {
+			for _, z := range v.Zones {
+				if _, isBackup := aliases[z.Name+"."]; isBackup == wantBackup {
+					zones = append(zones, z)
+				}
+			}
+		}
+
+		for _, z := range zones {
 			origin := z.Name + "."
 
-			parsed, fp, reused, err := loadZone(z, origin, prev, v.Name, mode, includes, aliases, logger)
+			rootZone := rootZones[v.Name][aliases[origin]]
+			rewriteRDATALabels := aliasFlags[origin]
+			parsed, fp, reused, err := loadZone(z, origin, prev, v.Name, mode, includes, aliases, rootZone, rewriteRDATALabels, logger)
 			if err != nil {
 				return ServerState{}, BuildSummary{}, fmt.Errorf("view %q zone %q: %w", v.Name, z.Name, err)
 			}
@@ -77,7 +90,12 @@ func BuildState(
 				summary.Reused++
 			} else {
 				summary.Reparsed++
-				zone.Classify(parsed, aliases, logger)
+				backupOrigin := backupOriginalCase[origin]
+				if backupOrigin == "" {
+					backupOrigin = origin
+				}
+				differs := alias.DiffersFromRoot(parsed, rootZone, backupOrigin, rewriteRDATALabels)
+				zone.Classify(parsed, aliases, differs, logger)
 			}
 
 			switch parsed.Role {
@@ -159,6 +177,10 @@ func BuildState(
 // allows reuse, loadZone returns the existing pointer without re-parsing the
 // file. Otherwise the zone file is parsed from disk.
 //
+// rootZone is the root zone of a backup zone, or nil. A backup zone is reused only
+// if rootZone and rewriteRDATALabels are the same as before too, because they decide
+// which of its records are kept.
+//
 // The returned zoneFingerprint is always the freshly-computed one for the
 // current file on disk (or a zero value for VerifyModeNone).
 // The returned bool is true when the zone pointer was reused from prev,
@@ -171,6 +193,8 @@ func loadZone(
 	mode VerifyMode,
 	includes *includeFingerprints,
 	aliases config.AliasMap,
+	rootZone *zone.Zone,
+	rewriteRDATALabels bool,
 	logger *zap.Logger,
 ) (*zone.Zone, zoneFingerprint, bool, error) {
 	fp, err := computeFingerprint(z.File, mode)
@@ -179,21 +203,13 @@ func loadZone(
 	}
 
 	if prev != nil && mode != VerifyModeNone {
-		// Alias-membership check: skip reuse only when the origin flipped
-		// between Root and BackupOverride, because zone.Classify would then
-		// produce different z.Role and a different filtered z.Records.
-		//
-		// INVARIANT — safe to reuse across alias target changes: zone.Classify
-		// only reads aliases[z.Origin] as a presence check (key lookup), not
-		// the mapped value. And the query-time fallback target comes from
-		// state.Aliases, which is rebuilt fresh every BuildState and never
-		// reused. So a backup zone whose alias target moved from A → B keeps
-		// its correct z.Records filter, while Detect() at query time sees the
-		// new target B. If zone.Classify ever starts depending on the alias
-		// target (the mapped value), this reuse condition must be tightened.
+		// Classify produces a different role or different records if the zone became
+		// or stopped being a backup zone, or if what it is compared with changed.
 		prevIsBackup := prev.BackupZones[viewName][origin] != nil
 		_, nowIsBackup := aliases[origin]
-		if prevIsBackup == nowIsBackup {
+		sameBasis := !nowIsBackup ||
+			prev.RootZones[viewName][prev.Aliases[origin]] == rootZone && prev.AliasFlags[origin] == rewriteRDATALabels
+		if prevIsBackup == nowIsBackup && sameBasis {
 			if prevFPs, ok := prev.Fingerprints[viewName]; ok {
 				if prevFP, ok := prevFPs[origin]; ok {
 					prevZone := prev.RootZones[viewName][origin]

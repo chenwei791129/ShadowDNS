@@ -16,8 +16,15 @@ var OverridableTypes = map[uint16]bool{
 	dns.TypeSRV: true,
 }
 
+// IsHostType reports whether rrtype says where a host is: an address or a CNAME. A
+// backup zone's records of these types replace the root's together.
+func IsHostType(rrtype uint16) bool {
+	return rrtype == dns.TypeA || rrtype == dns.TypeAAAA || rrtype == dns.TypeCNAME
+}
+
 // Overridable reports whether a backup zone may override the root's records of
-// rrtype at owner, which must be in lookup-fold form.
+// rrtype at owner, which must be in lookup-fold form, whatever the root has there.
+// Host records at other names are overrides only if they differ from the root's.
 //
 // Certificate validation CNAMEs are domain-specific. Loading ordinary host
 // CNAMEs too would defeat the memory savings of aliasing.

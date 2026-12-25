@@ -63,21 +63,21 @@ func TestRunPruneBackup_SharedFiles(t *testing.T) {
 			want:      shared, warn: true,
 		},
 		{
-			// The A record is served by no backup zone. The TXT record matches
-			// the root in view a but not in view b, where it is an override.
+			// The records match the root in view a but not in view b, where they are
+			// overrides.
 			name:      "same backup zone in another view with a different root",
 			namedConf: viewA + view("b", "example.com=root-b", "example.net=backup-b"),
 			files: map[string]string{
 				"root": head + shared, "backup": withShared,
-				"root-b": head + "txt IN TXT different\n", "backup-b": withShared,
+				"root-b": head + "txt IN TXT different\nwww IN A 192.0.2.2\n", "backup-b": withShared,
 			},
-			want: "txt IN TXT same\n", warn: true,
+			want: shared, warn: true,
 		},
 		{
 			name:      "another backup zone includes it",
 			namedConf: view("a", "example.com=root", "example.net=backup", "example.org=backup-2"),
 			files:     map[string]string{"root": head + shared, "backup": withShared, "backup-2": withShared},
-			want:      "txt IN TXT same\n", warn: true,
+			want:      shared, warn: true,
 		},
 		{
 			// Apex NS for one zone, a delegation for the other. Reached by two
@@ -114,10 +114,57 @@ func TestRunPruneBackup_SharedFiles(t *testing.T) {
 			name:      "generated records of another type change nothing",
 			namedConf: viewA,
 			files: map[string]string{
-				"root":   head + shared + "$GENERATE 1-2 h$ A 192.0.2.$ ; not TXT\n",
+				"root":   head + shared + "$GENERATE 1-2 h$ PTR p$ ; not TXT\n",
 				"backup": withShared,
 			},
 			want: "",
+		},
+		{
+			// Without the AAAA record, the shared A record would hide the root's.
+			name:      "root zone shares one of two addresses",
+			namedConf: viewA,
+			files:     map[string]string{"root": withShared + "www IN AAAA 2001:db8::1\n", "backup": withShared + "www IN AAAA 2001:db8::1\n"},
+			content:   "www IN A 192.0.2.1\n",
+			want:      "www IN A 192.0.2.1\n", warn: true, keep: "www IN AAAA 2001:db8::1\n",
+		},
+		{
+			name:      "root zone reads a file below two origins",
+			namedConf: viewA,
+			files: map[string]string{
+				"root":   head + "$INCLUDE hosts east\n$INCLUDE hosts west\n",
+				"hosts":  "www IN A 192.0.2.1\n",
+				"backup": withShared,
+			},
+			content: "www.west IN A 192.0.2.2\n",
+			want:    "www.west IN A 192.0.2.2\n",
+		},
+		{
+			// www.west has two addresses in the backup zone, one in the root zone.
+			name:      "backup zone reads a file below two origins",
+			namedConf: viewA,
+			files: map[string]string{
+				"root":   head + "www.west IN A 192.0.2.1\n",
+				"backup": head + "www.west IN A 192.0.2.1\n$INCLUDE shared east\n$INCLUDE shared west\n",
+			},
+			content: "www IN A 192.0.2.2\nptr IN PTR www\n",
+			want:    "www IN A 192.0.2.2\n", warn: true, keep: "www.west IN A 192.0.2.1\n",
+		},
+		{
+			name:      "backup zone reads a file directly and through a symlink",
+			namedConf: viewA,
+			files: map[string]string{
+				"root":   head + "www.west IN A 192.0.2.1\n",
+				"backup": head + "$INCLUDE shared east\n$INCLUDE link west\n",
+			},
+			content: "www IN A 192.0.2.2\n",
+			want:    "www IN A 192.0.2.2\n", warn: true,
+		},
+		{
+			name:      "generated addresses in the root",
+			namedConf: viewA,
+			files:     map[string]string{"root": head + "$GENERATE 1-2 h$ A 192.0.2.$\n", "backup": withShared},
+			content:   "h1 IN A 192.0.2.99\n",
+			want:      "h1 IN A 192.0.2.99\n",
 		},
 		{
 			// The parser cleans the path first, so it opens "shared" here and not
@@ -281,7 +328,13 @@ func TestRunPruneBackup_ComparesRewrittenTargets(t *testing.T) {
 		{"CNAME of a _name inherited from the root", "", "_v IN CNAME same.example.org.", "_v IN CNAME same.example.org.", false},
 		{"CNAME into the backup zone", "", "_a IN CNAME www.example.net.\nwww IN TXT token", "_a IN CNAME www.example.net.", true},
 		{"CNAME leading to another override", "", "_a IN CNAME _b", "_a IN CNAME _b\n_b IN CNAME backup.example.org.", true},
-		{"CNAME of an ordinary name", "", "v IN CNAME root.example.org.", "v IN CNAME backup.example.org.", false},
+		{"CNAME of an ordinary name with its own target", "", "v IN CNAME root.example.org.", "v IN CNAME backup.example.org.", true},
+		{"CNAME of an ordinary name inherited from the root", "", "v IN CNAME www", "v IN CNAME www", false},
+		{"CNAME of an ordinary name missing in the root", "", "", "v IN CNAME backup.example.org.", false},
+		{"different address", "", "v IN A 192.0.2.1", "v IN A 192.0.2.2", true},
+		{"address set in another order", "", "v IN A 192.0.2.1\nv IN A 192.0.2.2", "v IN A 192.0.2.2\nv IN A 192.0.2.1", false},
+		{"one address less", "", "v IN A 192.0.2.1\nv IN AAAA 2001:db8::1", "v IN A 192.0.2.1", true},
+		{"address instead of a CNAME", "", "v IN CNAME www", "v IN A 192.0.2.2", true},
 		{"TXT is never rewritten", "", "sub IN TXT mail.example.com.", "sub IN TXT mail.example.com.", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

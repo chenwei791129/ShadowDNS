@@ -37,6 +37,39 @@ type Zone struct {
 	// emptyNames tracks empty non-terminals (RFC 4592 §2.2.2). A name still
 	// exists if it later gains records, so we never need to remove it.
 	emptyNames map[string]struct{}
+
+	// hasHosts tells that Records has address or CNAME records. In a backup zone,
+	// those left after Classify are overrides.
+	hasHosts bool
+}
+
+// OwnsHost reports whether the zone, which may be nil, has address or CNAME records
+// at name, which must be in lookup-fold form.
+func (z *Zone) OwnsHost(name string) bool {
+	return z != nil && z.hasHosts && z.Records[name].hasHost()
+}
+
+// ReplacesHost reports whether the host records at name in a backup zone, which may
+// be nil, replace the root zone's records of qtype: they do for all host types, and
+// a CNAME does for every type.
+func (z *Zone) ReplacesHost(name string, qtype uint16) bool {
+	return z.OwnsHost(name) && (dnsutil.IsHostType(qtype) || len(z.Lookup(name, dns.TypeCNAME)) > 0)
+}
+
+// HostRecords returns the address and CNAME records at name, which must be in
+// lookup-fold form.
+func (z *Zone) HostRecords(name string) []dns.RR {
+	s := z.Records[name]
+	if s != nil && s.single && dnsutil.IsHostType(s.qtype) {
+		return s.rrs
+	}
+	var rrs []dns.RR
+	s.Each(func(qtype uint16, r []dns.RR) {
+		if dnsutil.IsHostType(qtype) {
+			rrs = append(rrs, r...)
+		}
+	})
+	return rrs
 }
 
 // Exists reports whether name exists in the zone: it has records, or a name below
@@ -96,6 +129,17 @@ func (s *qtypeStore) Each(fn func(qtype uint16, rrs []dns.RR)) {
 	}
 }
 
+// hasHost reports whether s, which may be nil, has address or CNAME records.
+func (s *qtypeStore) hasHost() bool {
+	if s == nil {
+		return false
+	}
+	if s.single {
+		return dnsutil.IsHostType(s.qtype)
+	}
+	return len(s.sub[dns.TypeA]) > 0 || len(s.sub[dns.TypeAAAA]) > 0 || len(s.sub[dns.TypeCNAME]) > 0
+}
+
 // AddRR inserts an RR into the index under (owner, qtype) and reports whether
 // it was stored (true) or skipped as a byte-identical duplicate (false).
 // Used by ParseFile internally; can also be used by tests.
@@ -124,6 +168,7 @@ func (z *Zone) AddRR(rr dns.RR) bool {
 	}
 	key := strings.ToLower(rr.Header().Name)
 	qtype := dns.RRToType(rr)
+	z.hasHosts = z.hasHosts || dnsutil.IsHostType(qtype)
 
 	stored := true
 	s, ok := z.Records[key]
@@ -294,6 +339,9 @@ func (z *Zone) wildcardAt(parent string, qtype uint16, overlay *Zone, overlayPar
 			rrs, found = wildcardHit(s, qtype)
 			if len(rrs) > 0 {
 				return rrs, true, true
+			}
+			if overlay.ReplacesHost("*."+overlayParent, qtype) {
+				return nil, false, true
 			}
 		}
 	}

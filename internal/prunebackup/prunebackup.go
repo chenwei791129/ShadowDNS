@@ -61,8 +61,9 @@ type Plan struct {
 //
 // uses tells which files other zones read as well. Records in a file that a
 // non-backup zone reads are kept. In a file shared only by backup zones, records
-// of types no backup zone serves are still deleted, but overridable ones and
-// NS are kept: they were judged by this pair's root and origin only.
+// of types no backup zone serves are still deleted, but overridable ones, address
+// and CNAME records and NS are kept: they were judged by this pair's root and
+// origin only.
 func PlanPair(
 	backupFile, rootFile string,
 	viewName, backupOrigin, rootOrigin, baseDir string,
@@ -118,15 +119,43 @@ func PlanPair(
 		Files: map[string][]byte{},
 	}
 	deleteByFile := map[string][]LineRange{}
+	type fileLine struct {
+		file string
+		line int
+	}
+	deleted := map[fileLine]bool{}
 
 	usesByPath := make(map[string]fileUse, len(backupFiles))
 	for _, f := range backupFiles {
 		usesByPath[f.Path] = uses[resolvePath(f.Path)]
 	}
+	// Compare all host types together, ignoring duplicates as zone.AddRR does.
+	appendUnique := func(rrs []dns.RR, rr dns.RR) []dns.RR {
+		if slices.ContainsFunc(rrs, func(have dns.RR) bool { return dnsutil.EqualRR(have, rr) }) {
+			return rrs
+		}
+		return append(rrs, rr)
+	}
+	overridesHost := func(owner string) bool {
+		rootOwner := alias.RewriteQName(owner, canonBackup, canonRoot)
+		var root, backup []dns.RR
+		for _, rtype := range []uint16{dns.TypeA, dns.TypeAAAA, dns.TypeCNAME} {
+			for _, rr := range rootIdx[rrsetKey{Owner: rootOwner, Rtype: rtype}] {
+				root = appendUnique(root, rr)
+			}
+			for _, s := range groups[groupKey{Owner: owner, Rtype: rtype}] {
+				backup = appendUnique(backup, s.RR)
+			}
+		}
+		return len(root) > 0 && !alias.SameHosts(backup, root, canonRoot, canonBackup, rewriteRDATALabels)
+	}
 	kept := map[string]bool{}
 	// Records from $GENERATE lines are not compared, so the RRSets of these types
 	// may be larger than they look, on either side.
 	generated := generatedTypes(slices.Concat(backupFiles, rootFiles))
+	if generated[dns.TypeA] || generated[dns.TypeAAAA] || generated[dns.TypeCNAME] {
+		generated[dns.TypeA], generated[dns.TypeAAAA], generated[dns.TypeCNAME] = true, true, true
+	}
 
 	keys := make([]groupKey, 0, len(groups))
 	for k := range groups {
@@ -160,14 +189,22 @@ func PlanPair(
 			}
 			d = classify(rrsetBackup, answers, k.Owner, k.Rtype, canonBackup)
 		}
-		if d != decisionDelete {
+		isHost := dnsutil.IsHostType(k.Rtype)
+		if d != decisionDelete || isHost && !rootless && !overridable(k.Owner, k.Rtype) && overridesHost(k.Owner) {
 			continue
 		}
 		// Another zone that reads the file may have a different root to compare
 		// with, or be the one whose apex the NS records belong to. An overridable
 		// RRSet replaces the root's as a whole, so it is kept in all of its files.
-		canOverride := overridable(k.Owner, k.Rtype)
-		keepRRSet := (canOverride && generated[k.Rtype]) || (canOverride || k.Rtype == dns.TypeNS) && slices.ContainsFunc(srrs, func(s sourcedRR) bool {
+		canOverride := isHost || overridable(k.Owner, k.Rtype)
+		together := srrs
+		if isHost { // these types replace the root's together
+			together = slices.Concat(
+				groups[groupKey{Owner: k.Owner, Rtype: dns.TypeA}],
+				groups[groupKey{Owner: k.Owner, Rtype: dns.TypeAAAA}],
+				groups[groupKey{Owner: k.Owner, Rtype: dns.TypeCNAME}])
+		}
+		keepRRSet := (canOverride && generated[k.Rtype]) || (canOverride || k.Rtype == dns.TypeNS) && slices.ContainsFunc(together, func(s sourcedRR) bool {
 			return usesByPath[s.File].zones > 1
 		})
 		for _, s := range srrs {
@@ -176,6 +213,11 @@ func PlanPair(
 				kept[s.File] = true
 				continue
 			}
+			line := fileLine{s.File, s.StartLine}
+			if deleted[line] { // the zone reads the file below another origin too
+				continue
+			}
+			deleted[line] = true
 			plan.Deletions = append(plan.Deletions, Deletion{
 				File:      s.File,
 				StartLine: s.StartLine,
@@ -197,14 +239,6 @@ func PlanPair(
 
 	// A retained record that inherits its owner from a deleted line would end up
 	// under whatever name precedes it in the rewritten file.
-	type fileLine struct {
-		file string
-		line int
-	}
-	deleted := map[fileLine]bool{}
-	for _, d := range plan.Deletions {
-		deleted[fileLine{d.File, d.StartLine}] = true
-	}
 	for _, s := range backupMerged {
 		if !deleted[fileLine{s.File, s.StartLine}] && deleted[fileLine{s.File, s.OwnerLine}] {
 			return nil, fmt.Errorf("prunebackup: %s:%d: record to keep omits its owner %s, which is on line %d to be deleted; write the owner out",
