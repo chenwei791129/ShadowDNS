@@ -2,7 +2,7 @@
 
 ShadowDNS 可以在回應中收合 zone 內的 CNAME 鏈：不再把鏈上每一條中間 CNAME 紀錄送出，而是由伺服器內部消耗整條鏈、只回答最終結果。中間跳點的名稱——內部 load balancer、pool 成員、路由層——永遠不會出現在線路上，zone 內部的命名因此得以保密。
 
-收合是**以 alias group 為單位的 opt-in**（`shadowdns.yaml` 的 `collapse_cname_chain`，預設 `false`）。flag 關閉時，鏈的輸出與 BIND 以及先前版本的 ShadowDNS byte-level 一致，包含紀錄順序與 TTL。
+收合是**以 alias group 為單位的 opt-in**（`shadowdns.yaml` 的 `collapse_cname_chain`，預設 `false`）。flag 關閉時，會依原樣送出 CNAME 紀錄，最多 8 筆。
 
 !!! note "這不是 apex CNAME Flattening"
     本功能收合的是「合法持有 CNAME 的名稱」*在回應中*的鏈，並不允許 CNAME 與 SOA/NS 共存於 zone apex（即部分託管 DNS 服務提供的 ANAME / ALIAS / "CNAME flattening"）。apex flattening 是另一個仍在規劃中的獨立功能——見[功能比較表](../index.md#與-bind-的功能比較)。

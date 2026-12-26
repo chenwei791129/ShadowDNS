@@ -476,7 +476,9 @@ func (s *Server) handleRootQuery(
 			if s.collapseRootCNAME(w, req, qo, rootZone, match, qname, qnameOrig, qtype, cnames, st) {
 				return
 			}
-			replyWithAnswer(w, req, qo, rootZone.FollowCNAME(nil, cnames, qtype))
+			answer := rootZone.FollowCNAME(nil, cnames, qtype)
+			z := answerZone{match: match, root: rootZone, soa: rootZone.SOA}
+			s.replyWithChain(w, req, qo, st, viewName, z, qtype, answer)
 			return
 		}
 	}
@@ -507,7 +509,9 @@ func (s *Server) handleRootQuery(
 			if s.collapseRootCNAME(w, req, qo, rootZone, match, qname, qnameOrig, qtype, wCNAMEs, st) {
 				return
 			}
-			replyWithAnswer(w, req, qo, rootZone.FollowCNAME(nil, rewriteWildcardOwner(wCNAMEs, qnameOrig), qtype))
+			answer := rootZone.FollowCNAME(nil, rewriteWildcardOwner(wCNAMEs, qnameOrig), qtype)
+			z := answerZone{match: match, root: rootZone, soa: rootZone.SOA}
+			s.replyWithChain(w, req, qo, st, viewName, z, qtype, answer)
 			return
 		}
 	}
@@ -652,7 +656,8 @@ func (s *Server) handleBackupQuery(
 			return true
 		}
 		if len(rrs) > 0 {
-			replyWithAnswer(w, req, qo, rrs)
+			z := answerZone{match: match, root: rootZone, backup: backupZone, soa: backupSOA}
+			s.replyWithChain(w, req, qo, st, viewName, z, qtype, rrs)
 			return true
 		}
 		return false
@@ -781,22 +786,8 @@ func (s *Server) negativeReply(
 	qname string,
 	soaRR *dns.SOA,
 ) {
-	// Determine NXDOMAIN vs NODATA.
-	rcode := uint16(dns.RcodeNameError) // NXDOMAIN by default
-
-	if match.IsBackup {
-		// For backup: check whether any record exists at qname (in backup override or root).
-		if backupZoneHasName(backupZone, rootZone, match, qname) {
-			rcode = dns.RcodeSuccess // NODATA
-		}
-	} else {
-		// For root: check if qname exists, with records or as an empty non-terminal.
-		if rootZone.Exists(qname) {
-			rcode = dns.RcodeSuccess // NODATA
-		} else if rootZone.HasWildcard(qname) {
-			rcode = dns.RcodeSuccess // Wildcard NODATA
-		}
-	}
+	z := answerZone{match: match, root: rootZone, backup: backupZone, soa: soaRR}
+	rcode := z.negativeRcode(qname)
 
 	// Build TTL-capped SOA copy for authority section per RFC 2308.
 	var authSOA *dns.SOA
@@ -815,19 +806,110 @@ func (s *Server) negativeReply(
 	_ = w.WriteMsg(m)
 }
 
+type answerZone struct {
+	match        alias.Match
+	root, backup *zone.Zone
+	soa          *dns.SOA
+}
+
+// negativeRcode tells NODATA (NOERROR) from NXDOMAIN for a name without an answer.
+func (z answerZone) negativeRcode(qname string) uint16 {
+	var exists bool
+	if z.match.IsBackup {
+		exists = backupZoneHasName(z.backup, z.root, z.match, qname)
+	} else {
+		exists = z.root.Exists(qname) || z.root.HasWildcard(qname)
+	}
+	if exists {
+		return dns.RcodeSuccess
+	}
+	return dns.RcodeNameError
+}
+
+// delegates reports whether name is at or below a delegation to a child zone.
+func (z answerZone) delegates(name string) bool {
+	if z.match.IsBackup {
+		name = alias.RewriteQName(name, z.match.MatchedZone, z.match.RootZone)
+	}
+	for name != z.root.Origin {
+		if len(z.root.Lookup(name, dns.TypeNS)) > 0 {
+			return true
+		}
+		off, end := dnsutil.NextLabel(name, 0)
+		if end {
+			break
+		}
+		name = name[off:]
+	}
+	return false
+}
+
+// A chain ending at a target known to have no answer is also a negative
+// response for that target (RFC 2308 §2).
+func (s *Server) replyWithChain(
+	w dnsutil.ResponseWriter,
+	req *dns.Msg,
+	qo queryOpt,
+	st *ServerState,
+	viewName string,
+	z answerZone,
+	qtype uint16,
+	answer []dns.RR,
+) {
+	last, ok := answer[len(answer)-1].(*dns.CNAME)
+	if !ok || qtype == dns.TypeCNAME || z.soa == nil {
+		replyWithAnswer(w, req, qo, answer)
+		return
+	}
+	target := dnsutil.LookupKey(last.Target)
+	if !dnsutil.IsInZone(target, z.match.MatchedZone) || s.mayHaveAnswer(st, viewName, z, answer, target, qtype) {
+		replyWithAnswer(w, req, qo, answer)
+		return
+	}
+	replyWithAuthority(w, req, qo, z.negativeRcode(target), answer, []dns.RR{cappedSOA(z.soa)})
+}
+
+// mayHaveAnswer reports whether a client that follows chain itself, one query per
+// name, could get an answer. target is where chain ends. It may have records even so,
+// because the chain may have stopped at its length limit.
+func (s *Server) mayHaveAnswer(st *ServerState, viewName string, z answerZone, chain []dns.RR, target string, qtype uint16) bool {
+	for _, rr := range chain {
+		cname, ok := rr.(*dns.CNAME)
+		if !ok {
+			continue
+		}
+		name := dnsutil.LookupKey(cname.Target)
+		if alias.Detect(name, st.ZoneOrigins[viewName], st.Aliases) != z.match || z.delegates(name) ||
+			s.lookupEphemeralTXT(name, name, qtype) != nil {
+			return true
+		}
+	}
+	if z.match.IsBackup {
+		rrs, _ := alias.Resolve(target, qtype, z.match.MatchedZone, z.match.MatchedZone, z.backup, z.root, false)
+		return len(rrs) > 0
+	}
+	for _, t := range []uint16{qtype, dns.TypeCNAME} {
+		if len(z.root.Lookup(target, t)) > 0 {
+			return true
+		}
+		if rrs, _ := z.root.LookupWildcard(target, t); len(rrs) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // backupZoneHasName returns true if any record exists at qname (the backup-namespace
 // name) — either in the backup override zone or via the root zone after rewriting.
 func backupZoneHasName(backupZone *zone.Zone, rootZone *zone.Zone, match alias.Match, qname string) bool {
 	// Check the backup override zone first.
-	if backupZone != nil {
-		if _, exists := backupZone.Records[qname]; exists {
-			return true
-		}
+	if backupZone != nil && backupZone.Exists(qname) {
+		return true
 	}
 
 	// Check the root zone by rewriting qname to the root namespace.
 	rootQName := alias.RewriteQName(qname, match.MatchedZone, match.RootZone)
-	if _, exists := rootZone.Records[rootQName]; exists {
+	if rootZone.Exists(rootQName) {
 		return true
 	}
 
@@ -991,9 +1073,15 @@ func replyRcode(w dnsutil.ResponseWriter, req *dns.Msg, qo queryOpt, rcode uint1
 // OPT record is attached before truncation so it counts toward the budget
 // and is never dropped (RFC 6891).
 func replyWithAnswer(w dnsutil.ResponseWriter, req *dns.Msg, qo queryOpt, answer []dns.RR) {
-	m := dnsutil.Reply(req, dns.RcodeSuccess)
+	replyWithAuthority(w, req, qo, dns.RcodeSuccess, answer, nil)
+}
+
+// replyWithAuthority is replyWithAnswer with an rcode and an authority section.
+func replyWithAuthority(w dnsutil.ResponseWriter, req *dns.Msg, qo queryOpt, rcode uint16, answer, authority []dns.RR) {
+	m := dnsutil.Reply(req, rcode)
 	m.Authoritative = true
 	m.Answer = answer
+	m.Ns = authority
 	attachOPT(m, qo)
 
 	if dnsutil.IsUDP(w) {

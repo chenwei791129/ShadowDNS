@@ -2,7 +2,7 @@
 
 ShadowDNS can collapse in-zone CNAME chains in responses: instead of emitting every intermediate CNAME record, the server consumes the chain internally and answers with only the final result. The names of intermediate hops — internal load balancers, pool members, routing layers — never appear on the wire, so zone-internal naming stays confidential.
 
-Collapsing is a **per-alias-group opt-in** (`collapse_cname_chain` in `shadowdns.yaml`, default `false`). With the flag off, chain emission is byte-identical to BIND and to previous ShadowDNS versions, including record order and TTLs.
+Collapsing is a **per-alias-group opt-in** (`collapse_cname_chain` in `shadowdns.yaml`, default `false`). With the flag off, the CNAME records are sent as stored, up to 8 of them.
 
 !!! note "Not apex CNAME Flattening"
     This feature collapses chains *in responses* for names that legally hold a CNAME. It does not let a CNAME coexist with SOA/NS at the zone apex (the ANAME / ALIAS / "CNAME flattening" feature offered by some hosted DNS providers). Apex flattening remains a separate, planned feature — see the [feature comparison table](../index.md#feature-comparison-with-bind).

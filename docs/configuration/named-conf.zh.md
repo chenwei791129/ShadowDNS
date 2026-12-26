@@ -199,7 +199,7 @@ RRL 只套用於 **UDP 回應**；TCP 回應永不限速。
 |--------|------|------|
 | `responses-per-second` | `0`（不限） | 一般回應的上限 |
 | `referrals-per-second` | `responses-per-second` | 僅為 BIND 相容性而解析；ShadowDNS 不發 referral，因此永不觸發 |
-| `nodata-per-second` | `responses-per-second` | NODATA 回應的上限 |
+| `nodata-per-second` | `responses-per-second` | 不含 CNAME 的 NODATA 回應上限；含 CNAME 者視為一般回應 |
 | `nxdomains-per-second` | `responses-per-second` | NXDOMAIN 回應的上限 |
 | `errors-per-second` | `responses-per-second` | 錯誤回應（SERVFAIL、REFUSED 等）的上限 |
 | `all-per-second` | `0`（不限） | 每個 client prefix 所有類別合計的上限 |

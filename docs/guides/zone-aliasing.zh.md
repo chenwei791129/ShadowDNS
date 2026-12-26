@@ -61,6 +61,8 @@ ShadowDNS 支援 CNAME wildcard 合成，並會改寫回應中的 owner name。
 
 除非啟用 [CNAME 鏈收合](cname-chain-collapsing.md)，否則 ShadowDNS 只在同一個 zone 內追蹤 CNAME，最多 8 筆。若目標位於其他 zone，即使該 zone 也由 ShadowDNS 服務，回應仍只包含 CNAME。
 
+查詢 CNAME 以外的類型時，若最後的目標在同一個 zone 內，但沒有所查類型的紀錄，回應會包含 CNAME 與該 zone 的 SOA；目標不存在時，狀態為 NXDOMAIN。Resolver 便能快取這個否定答案（RFC 2308）。若直接查詢目標仍可能得到答案，則只回應 CNAME：已達 8 筆 CNAME、目標位於委派的子網域，或目標有 [ephemeral TXT 紀錄](../ephemeral-api.md)。
+
 ShadowDNS 會另外儲存備援 zone 檔提供的覆寫紀錄。TXT、MX、SRV 覆寫會取代 root 中名稱與類型相同的整組紀錄，wildcard 名稱也適用。
 
 A、AAAA 與 CNAME 紀錄在兩種情況下屬於覆寫紀錄：
