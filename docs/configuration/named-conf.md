@@ -199,7 +199,7 @@ ShadowDNS tracks each limit by account. An account combines the client prefix, r
 |--------|------|------|
 | `responses-per-second` | `0` (unlimited) | Limit for ordinary answers |
 | `referrals-per-second` | `responses-per-second` | Parsed only for BIND compatibility; never triggers, because ShadowDNS issues no referrals |
-| `nodata-per-second` | `responses-per-second` | Limit for NODATA responses |
+| `nodata-per-second` | `responses-per-second` | Limit for NODATA responses without a CNAME; with one, they count as ordinary answers |
 | `nxdomains-per-second` | `responses-per-second` | Limit for NXDOMAIN responses |
 | `errors-per-second` | `responses-per-second` | Limit for error responses (SERVFAIL, REFUSED, etc.) |
 | `all-per-second` | `0` (unlimited) | Combined limit per client prefix across all categories |

@@ -64,6 +64,8 @@ ShadowDNS supports CNAME wildcard synthesis and rewrites the owner name in the r
 
 Unless [CNAME chain collapsing](cname-chain-collapsing.md) is on, a CNAME is followed only within the same zone, for at most 8 CNAME records. When the target is in another zone, the answer contains only the CNAME, even if ShadowDNS also serves that zone.
 
+For queries of types other than CNAME, if the last target is in the zone but has no record of the queried type, the reply contains the CNAMEs and the zone's SOA, and its status is NXDOMAIN if the target does not exist. Resolvers can then cache the negative answer (RFC 2308). The reply contains only the CNAMEs if a query for the target could still get an answer: after 8 CNAME records, below a delegation, or for an [ephemeral TXT record](../ephemeral-api.md).
+
 ShadowDNS stores overrides from the backup zone file separately. TXT, MX and SRV overrides replace the root's entire record set for the same name and type, including at wildcard names.
 
 A, AAAA and CNAME records are overrides in two cases:
