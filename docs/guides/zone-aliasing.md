@@ -58,7 +58,7 @@ Zone data is stored as `map[viewName]map[zoneName]*Zone`, with each `Zone` holdi
 
 If an exact match returns no records, ShadowDNS removes one DNS label at a time and checks the map for `*.<parent>`. In zones served from their own data it follows RFC 4592: a queried name that exists gets no wildcard answer, and the search stops at the first parent that exists. A name exists if it or any name below it has records of any type.
 
-Backup zones deliberately use a looser rule: only a parent with records of its own in the root zone blocks a wildcard. Backup zone files often list hostnames missing from the root zone. ShadowDNS keeps only backup overrides, so many of these names rely on a root zone wildcard to avoid NXDOMAIN. A secondary that receives the backup zone by AXFR may return NXDOMAIN or NODATA where ShadowDNS gives a wildcard answer.
+Backup zones deliberately use a looser rule. A queried name gets no wildcard answer if it has A, AAAA or CNAME records in the root zone or as backup overrides. Only a parent with records of its own in the root zone stops the search. Backup zone files often list hostnames missing from the root zone. ShadowDNS keeps only backup overrides, so many of these names rely on a root zone wildcard to avoid NXDOMAIN. A secondary that receives the backup zone by AXFR may return NXDOMAIN or NODATA where ShadowDNS gives a wildcard answer.
 
 ShadowDNS supports CNAME wildcard synthesis and rewrites the owner name in the response.
 

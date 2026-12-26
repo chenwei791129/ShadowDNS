@@ -253,10 +253,14 @@ func (z *Zone) LookupWildcard(qname string, qtype uint16) ([]dns.RR, bool) {
 // same labels. A wildcard may exist in either zone. fromOverlay tells that the
 // records come from overlay.
 //
-// For backups, only a parent with records in z blocks a wildcard.
-// Backup files can name hosts absent from z. Unless their records qualify as
+// A name with address or CNAME records in either zone gets no wildcard answer, and
+// only a parent with records in z blocks a wildcard. This is looser than LookupWildcard
+// because backup files can name hosts absent from z. Unless their records qualify as
 // overrides, those hosts may rely on a root wildcard to avoid NXDOMAIN.
 func (z *Zone) LookupWildcardOverlay(qname string, qtype uint16, overlay *Zone, overlayQName string) (rrs []dns.RR, fromOverlay, found bool) {
+	if z.OwnsHost(qname) || overlay.OwnsHost(overlayQName) {
+		return nil, false, false
+	}
 	return z.lookupWildcard(qname, qtype, overlay, overlayQName, z.hasRecords)
 }
 

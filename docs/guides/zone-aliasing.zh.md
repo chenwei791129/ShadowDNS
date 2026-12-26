@@ -55,7 +55,7 @@ Zone 資料以 `map[viewName]map[zoneName]*Zone` 儲存，每個 `Zone` 持有 `
 
 精確比對找不到紀錄時，ShadowDNS 會從查詢名稱逐一移除 DNS label，並在 map 中查找 `*.<parent>`。以自身資料提供服務的 zone 遵循 RFC 4592：查詢名稱若已存在，就不會得到 wildcard 答案；搜尋遇到第一個存在的上層名稱就會停止。名稱本身或其下層名稱只要有任何類型的紀錄，就算存在。
 
-備援 zone 刻意採用較寬鬆的規則：只有在 root zone 中本身有紀錄的上層名稱才會阻擋 wildcard。備援 zone 檔常列出 root zone 沒有的主機名稱。ShadowDNS 只保留備援 zone 的覆寫紀錄，因此其中許多名稱得靠 root zone 的 wildcard 才能避免 NXDOMAIN。透過 AXFR 取得備援 zone 的 secondary，可能在 ShadowDNS 給出 wildcard 答案時回應 NXDOMAIN 或 NODATA。
+備援 zone 刻意採用較寬鬆的規則。查詢名稱若在 root zone 或備援 zone 的覆寫紀錄中有 A、AAAA 或 CNAME，就不會得到 wildcard 答案。只有在 root zone 中本身有紀錄的上層名稱才會讓搜尋停止。備援 zone 檔常列出 root zone 沒有的主機名稱。ShadowDNS 只保留備援 zone 的覆寫紀錄，因此其中許多名稱得靠 root zone 的 wildcard 才能避免 NXDOMAIN。透過 AXFR 取得備援 zone 的 secondary，可能在 ShadowDNS 給出 wildcard 答案時回應 NXDOMAIN 或 NODATA。
 
 ShadowDNS 支援 CNAME wildcard 合成，並會改寫回應中的 owner name。
 

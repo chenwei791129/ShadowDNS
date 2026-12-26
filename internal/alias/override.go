@@ -154,9 +154,6 @@ func ResolveWildcard(qname string, qtype uint16, backupOrigin, backupOriginalCas
 	}
 
 	qnameFold := dnsutil.LookupKey(qname)
-	if backupZone.OwnsHost(qnameFold) {
-		return nil, "", nil
-	}
 	rootQName := RewriteQName(qnameFold, backupOrigin, rootZone.Origin)
 	wRRs, override, wFound := rootZone.LookupWildcardOverlay(rootQName, qtype, backupZone, qnameFold)
 	if override {
@@ -305,9 +302,6 @@ func ResolveWildcardCollapse(qname string, qtype uint16, backupOrigin, backupOri
 	}
 
 	qnameFold := dnsutil.LookupKey(qname)
-	if backupZone.OwnsHost(qnameFold) {
-		return nil, false, "", nil
-	}
 	rootQName := RewriteQName(qnameFold, backupOrigin, rootZone.Origin)
 
 	if qtype != dns.TypeCNAME {
