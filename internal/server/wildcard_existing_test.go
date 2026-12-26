@@ -18,7 +18,8 @@ import (
 // same answers for the root zone.
 //
 // Backup zones are exempt: "only-in-backup.ent.w" stands for the hostnames that
-// real backup zone files have and their root zones lack.
+// real backup zone files have and their root zones lack. The exemption does not cover
+// names with an address or CNAME in the root zone (issue #109).
 func TestWildcard_BlockedByExistingNames(t *testing.T) {
 	load := func(origin, records string) *zone.Zone {
 		t.Helper()
@@ -36,6 +37,9 @@ func TestWildcard_BlockedByExistingNames(t *testing.T) {
 host IN TXT "x"
 a.ent.w IN A 192.0.2.1
 *.w IN A 192.0.2.8
+*.w IN AAAA 2001:db8::8
+*.w IN MX 10 mail
+to-addr IN CNAME a.ent.w
 to-host IN CNAME host
 to-nohost IN CNAME nohost
 `)
@@ -99,6 +103,22 @@ only-in-backup.ent.w IN CNAME somewhere.example.org.
 			})
 			if resp.Rcode != dns.RcodeSuccess || got != want {
 				t.Errorf("collapse=%v %s A: got %s %v, want the wildcard's address: %v", collapse, name, dns.RcodeToString[resp.Rcode], resp.Answer, want)
+			}
+		}
+		for _, origin := range []string{root.Origin, backup.Origin} {
+			target := "a.ent.w." + origin
+			for _, name := range []string{target, "to-addr." + origin} {
+				for _, qtype := range []uint16{dns.TypeAAAA, dns.TypeMX} {
+					resp := query(t, "udp", addr, name, qtype)
+					for _, rr := range resp.Answer {
+						if c, ok := rr.(*dns.CNAME); !ok || c.Target != target {
+							t.Errorf("collapse=%v %s %s: got %v, want no wildcard record", collapse, name, dns.TypeToString[qtype], rr)
+						}
+					}
+					if resp.Rcode != dns.RcodeSuccess || len(resp.Ns) != 1 {
+						t.Errorf("collapse=%v %s %s: got %s, authority %v; want NODATA", collapse, name, dns.TypeToString[qtype], dns.RcodeToString[resp.Rcode], resp.Ns)
+					}
+				}
 			}
 		}
 		cancel()

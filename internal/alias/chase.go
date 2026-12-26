@@ -168,9 +168,6 @@ func (c *chase) run(cname dns.RR, own bool, owner string, qtype uint16) {
 		if cname, own = c.start(name, rootName); cname != nil {
 			continue
 		}
-		if own { // The backup zone's addresses block wildcard synthesis.
-			return
-		}
 
 		owner = wildcardOwner
 		if qtype != dns.TypeCNAME {
