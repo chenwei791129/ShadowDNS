@@ -2,6 +2,7 @@ package server
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -93,8 +94,8 @@ text IN TXT "backup"
 `
 	for _, collapse := range []bool{false, true} {
 		st := buildHosts(t, t.TempDir(), root, backup, nil, collapse, nil)
-		if n := len(st.BackupZones["default"]["example.net."].Records); n != 9 {
-			t.Errorf("kept records at %d names, want 9", n)
+		if n := len(st.BackupZones["default"]["example.net."].Records); n != 10 {
+			t.Errorf("kept records at %d names, want 10", n)
 		}
 		udp, tcp, cancel := startTestServer(t, NewServer(st, nil))
 		for _, tc := range []struct {
@@ -128,7 +129,7 @@ text IN TXT "backup"
 			{"y.v.example.net.", dns.TypeAAAA, "", ""},
 			{"y.c.example.net.", dns.TypeA, "CNAME cdn.example.net., CNAME B.example.org.", "CNAME B.example.org."},
 			{"same-ip.example.net.", dns.TypeA, "A 192.0.2.7", ""},
-			{"only-here.example.net.", dns.TypeA, "A 192.0.2.9", ""}, // the root's wildcard
+			{"only-here.example.net.", dns.TypeA, "A 192.0.2.103", ""},
 		} {
 			want := tc.want
 			if collapse && tc.wantIfCollapse != "" {
@@ -168,6 +169,196 @@ text IN TXT "backup"
 			t.Errorf("AXFR:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 		}
 		cancel()
+	}
+}
+
+// Backup-only hosts can share a wildcard answer unless the wildcard depends on them (issue #114).
+func TestBackupZone_HostsMissingInRoot(t *testing.T) {
+	const root = `@ IN A 192.0.2.1
+* IN A 192.0.2.9
+nine IN A 192.0.2.9
+two IN A 192.0.2.2
+ext IN CNAME example.com.cdn.example.org.
+*.stop IN TXT "root"
+stop IN TXT "root"
+*.six IN A 192.0.2.6
+*.six IN AAAA 2001:db8::6
+text IN TXT "root"
+*.pair-a IN CNAME p.pair-b
+*.pair-b IN CNAME p.pair-a
+`
+	const backup = `@ IN A 192.0.2.1
+* IN A 192.0.2.9
+*.pair-a IN CNAME p.pair-b
+*.pair-b IN CNAME p.pair-a
+p.pair-a IN A 192.0.2.12
+p.pair-b IN A 192.0.2.12
+*.own IN CNAME target.own
+target.own IN A 192.0.2.13
+same.own IN A 192.0.2.13
+two IN A 192.0.2.202
+same-ip IN A 192.0.2.9
+same-chain IN CNAME same-ip
+same-end IN CNAME nine
+same-wild IN CNAME nothing-here
+SAME-CASE IN CNAME Nine
+elsewhere IN CNAME media.example.org.
+to-elsewhere IN CNAME elsewhere
+to-two IN CNAME two
+to-ext IN CNAME ext
+only4.six IN A 192.0.2.6
+below.stop IN A 192.0.2.7
+a.other IN A 192.0.2.9
+*.other IN A 192.0.2.10
+*.same IN A 192.0.2.9
+text IN A 192.0.2.11
+self IN CNAME self
+`
+	wantKept := []string{
+		"*.other", "*.own", "a.other", "below.stop", "elsewhere", "only4.six",
+		"p.pair-a", "p.pair-b", "self", "target.own", "text", "to-elsewhere", "to-ext", "to-two", "two",
+	}
+	for _, collapse := range []bool{false, true} {
+		st := buildHosts(t, t.TempDir(), root, backup, config.AliasFlags{"example.net.": true}, collapse, nil)
+		var kept []string
+		for owner := range st.BackupZones["default"]["example.net."].Records {
+			kept = append(kept, strings.TrimSuffix(owner, ".example.net."))
+		}
+		slices.Sort(kept)
+		if !slices.Equal(kept, wantKept) {
+			t.Errorf("kept %v, want %v", kept, wantKept)
+		}
+		udp, tcp, cancel := startTestServer(t, NewServer(st, nil))
+		for name, want := range map[string]string{
+			"same-ip": "A 192.0.2.9", "same-chain": "A 192.0.2.9", "same-end": "A 192.0.2.9", "missing": "A 192.0.2.9",
+			"elsewhere": "CNAME media.example.org.", "to-elsewhere": "CNAME media.example.org.",
+			"to-two": "A 192.0.2.202", "to-ext": "CNAME example.net.cdn.example.org.",
+			"below.stop": "A 192.0.2.7", "a.other": "A 192.0.2.9", "b.other": "A 192.0.2.10", "b.same": "A 192.0.2.9",
+			"text": "A 192.0.2.11",
+			// Not replaced by a wildcard that leads back to them.
+			"target.own": "A 192.0.2.13", "same.own": "A 192.0.2.13", "x.own": "A 192.0.2.13",
+			"p.pair-a": "A 192.0.2.12", "p.pair-b": "A 192.0.2.12", "x.pair-a": "A 192.0.2.12",
+		} {
+			got := answerOf(query(t, "udp", udp, name+".example.net.", dns.TypeA))
+			if i := strings.LastIndex(got, ", "); i >= 0 {
+				got = got[i+2:]
+			}
+			if got != want {
+				t.Errorf("collapse=%v %s A: got %q at the end, want %q", collapse, name, got, want)
+			}
+		}
+		if got := answerOf(query(t, "udp", udp, "only4.six.example.net.", dns.TypeAAAA)); got != "" {
+			t.Errorf("AAAA of a host with only an A record: got %q", got)
+		}
+
+		req := new(dns.Msg)
+		req.SetAxfr("example.net.")
+		ch, err := new(dns.Transfer).In(req, tcp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for env := range ch {
+			if env.Error != nil {
+				t.Fatal(env.Error)
+			}
+			for _, rr := range env.RR {
+				found = found || rr.Header().Name == "elsewhere.example.net."
+			}
+		}
+		if !found {
+			t.Error("AXFR lacks elsewhere.example.net.")
+		}
+		cancel()
+	}
+}
+
+// With rewrite_rdata_labels, a CNAME can equal the root's after the rewrite and still
+// lead elsewhere, because the root's is followed before the rewrite.
+func TestBackupZone_EqualCNAMELeadsElsewhere(t *testing.T) {
+	const root = `* IN CNAME www.example.com.cdn
+www.example.com.cdn IN A 192.0.2.1
+www.example.net.cdn IN A 192.0.2.2
+`
+	const backup = `* IN CNAME www.example.net.cdn.example.com.
+host IN CNAME www.example.net.cdn.example.com.
+`
+	st := buildHosts(t, t.TempDir(), root, backup, config.AliasFlags{"example.net.": true}, true, nil)
+	udp, _, cancel := startTestServer(t, NewServer(st, nil))
+	defer cancel()
+	if got, want := answerOf(query(t, "udp", udp, "host.example.net.", dns.TypeA)), "CNAME www.example.net.cdn.example.com."; got != want {
+		t.Errorf("host.example.net. A: got %q, want %q", got, want)
+	}
+}
+
+// Of several CNAMEs at one name, the last one counts, as for queries.
+func TestBackupZone_SeveralCNAMEs(t *testing.T) {
+	st := buildHosts(t, t.TempDir(), "* IN A 192.0.2.1\n",
+		"* IN A 192.0.2.1\npool IN CNAME old\npool IN CNAME new.example.org.\nold IN A 192.0.2.1\nwww IN CNAME pool\n", nil, true, nil)
+	udp, _, cancel := startTestServer(t, NewServer(st, nil))
+	defer cancel()
+	if got, want := answerOf(query(t, "udp", udp, "www.example.net.", dns.TypeA)), "CNAME new.example.org."; got != want {
+		t.Errorf("www.example.net. A: got %q, want %q", got, want)
+	}
+}
+
+// A CNAME from a backup zone can lead into a more specific zone, which has its own
+// records. Adding that zone changes where the CNAME leads.
+func TestBuildState_BackupComparedWithChildZone(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, records string) config.Zone {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte("$TTL 60\n@ IN SOA ns1 admin 1 1 1 1 1\n@ IN NS ns1\n"+records), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return config.Zone{Name: name, Type: "master", File: path}
+	}
+	zones := []config.Zone{
+		write("example.com", "* IN A 192.0.2.1\nmixed IN TXT x\n"),
+		write("example.net", "www IN CNAME api.child\nplain IN A 192.0.2.1\nmixed IN A 192.0.2.1\nmixed IN CNAME v6\nv6 IN AAAA 2001:db8::1\n"),
+		write("other.example", ""),
+	}
+	child := write("child.example.net", "api IN A 192.0.2.2\n")
+	aliases := config.AliasMap{"example.net.": "example.com."}
+	build := func(zones []config.Zone, prev *ServerState) (ServerState, []string) {
+		st, _, err := BuildState(singleViewConfig(zones), maps.Clone(aliases), nil, nil, nil, prev, VerifyModeHash, nil, nil, zap.NewNop())
+		if err != nil {
+			t.Fatal(err)
+		}
+		var kept []string
+		for owner := range st.BackupZones["default"]["example.net."].Records {
+			kept = append(kept, strings.TrimSuffix(owner, ".example.net."))
+		}
+		slices.Sort(kept)
+		return st, kept
+	}
+	first, kept := build(zones[:2], nil)
+	// An address next to a CNAME: the CNAME can lead to the other address family.
+	if want := []string{"mixed", "v6"}; !slices.Equal(kept, want) {
+		t.Errorf("without the child zone: kept %v, want %v", kept, want)
+	}
+	unrelated, _ := build(zones, &first)
+	if unrelated.BackupZones["default"]["example.net."] != first.BackupZones["default"]["example.net."] {
+		t.Error("an unrelated new zone loaded the backup zone again")
+	}
+	added, kept := build(append(slices.Clone(zones), child), &unrelated)
+	if want := []string{"mixed", "v6", "www"}; !slices.Equal(kept, want) {
+		t.Errorf("with the child zone: kept %v, want %v", kept, want)
+	}
+	removed, kept := build(zones, &added)
+	if slices.Contains(kept, "www") {
+		t.Errorf("after removing the child zone: kept %v", kept)
+	}
+	// A backup zone of a backup zone is not served, so it changes nothing.
+	aliases["child.example.net."] = "example.net."
+	nested, kept := build(zones, &removed)
+	if slices.Contains(kept, "www") || nested.BackupZones["default"]["example.net."] != removed.BackupZones["default"]["example.net."] {
+		t.Errorf("with a nested alias: kept %v, or the backup zone was loaded again", kept)
+	}
+	// A backup zone without a zone declaration is served too.
+	aliases["child.example.net."] = "other.example."
+	if _, kept = build(zones, &removed); !slices.Contains(kept, "www") {
+		t.Errorf("with a child zone from an alias group: kept %v", kept)
 	}
 }
 

@@ -27,12 +27,13 @@ $ORIGIN example.com.
 @ IN SOA ns1.example.com. hostmaster.example.com. 2024010101 3600 600 604800 300
 @ IN NS  ns1.example.com.
 @ IN MX  10 shared.example.net.
+www IN A 192.0.2.10
 mail IN TXT "same-as-root"
 mail IN MX  10 root-only.example.net.
 `)
 
 	plan, err := PlanPair(backupFile, rootFile, "view-th",
-		"backup.example.", "example.com.", dir, nil, false, zap.NewNop())
+		"backup.example.", "example.com.", dir, nil, nil, false, zap.NewNop())
 	if err != nil {
 		t.Fatalf("PlanPair: %v", err)
 	}
@@ -43,7 +44,7 @@ mail IN MX  10 root-only.example.net.
 	}
 
 	// Expected deletions:
-	//   - A @ www.backup.example. (non-overridable)
+	//   - A @ www.backup.example. (equal to root's)
 	//   - NS @ child.backup.example. (non-apex NS, non-overridable path)
 	//   - MX @ backup.example. (apex MX equal to root's apex MX)
 	//   - TXT @ mail.backup.example. (equal RRSet)
@@ -108,7 +109,7 @@ sip IN SRV 0 5 5060 sipserver.example.
 `)
 
 	plan, err := PlanPair(backupFile, "", "view-th",
-		"backup.example.", "root.example.", dir, nil, false, zap.NewNop())
+		"backup.example.", "root.example.", dir, nil, nil, false, zap.NewNop())
 	if err != nil {
 		t.Fatalf("PlanPair (root-less): %v", err)
 	}
@@ -173,15 +174,16 @@ $ORIGIN root2.example.
 @ IN SOA ns1.root2.example. hostmaster.root2.example. 1 600 120 604800 300
 @ IN NS  ns1.root2.example.
 @ IN MX  10 shared.example.net.
+www IN A 192.0.2.20
 `)
 
 	plan1, err := PlanPair(rootlessBackup, "", "view-th",
-		"backup1.example.", "root1.example.", dir, nil, false, zap.NewNop())
+		"backup1.example.", "root1.example.", dir, nil, nil, false, zap.NewNop())
 	if err != nil {
 		t.Fatalf("plan1 (root-less): %v", err)
 	}
 	plan2, err := PlanPair(normalBackup, normalRoot, "view-th",
-		"backup2.example.", "root2.example.", dir, nil, false, zap.NewNop())
+		"backup2.example.", "root2.example.", dir, nil, nil, false, zap.NewNop())
 	if err != nil {
 		t.Fatalf("plan2 (normal): %v", err)
 	}
@@ -234,7 +236,7 @@ func TestPlanPair_OmittedOwner(t *testing.T) {
 	rootFile := writeFile(t, dir, "root.fwd", head+"www IN A 192.0.2.1\nwww IN AAAA 2001:db8::1\n")
 
 	plan, err := PlanPair(writeFile(t, dir, "ok.fwd", head+"www IN A 192.0.2.1\n    IN AAAA 2001:db8::1\n"),
-		rootFile, "v", "backup.example.", "example.com.", dir, nil, false, zap.NewNop())
+		rootFile, "v", "backup.example.", "example.com.", dir, nil, nil, false, zap.NewNop())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,7 +249,7 @@ func TestPlanPair_OmittedOwner(t *testing.T) {
 	}
 
 	_, err = PlanPair(writeFile(t, dir, "bad.fwd", head+"www IN A 192.0.2.1\nwww IN AAAA 2001:db8::1\n    IN TXT keep\n"),
-		rootFile, "v", "backup.example.", "example.com.", dir, nil, false, zap.NewNop())
+		rootFile, "v", "backup.example.", "example.com.", dir, nil, nil, false, zap.NewNop())
 	if err == nil || !strings.Contains(err.Error(), "bad.fwd:6") {
 		t.Errorf("err = %v, want a refusal naming line 6", err)
 	}

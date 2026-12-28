@@ -51,6 +51,7 @@ A zone is parsed again when its zone file, or any file it includes with `$INCLUD
 has changed. `--reload-verify` sets how changes are detected; see the
 [CLI reference](../reference/cli.md). When a root zone changes, ShadowDNS reparses
 its backup zones to compare their A, AAAA and CNAME records with the new root records.
+A backup zone is also parsed again when a zone below its name is added or removed.
 
 ## What SIGHUP does not update
 

@@ -70,3 +70,23 @@ func Detect(qname string, loadedZones []string, aliases config.AliasMap) Match {
 		RootZone:    best,
 	}
 }
+
+// Origins returns the origins that a view with zones answers for: the zones, and the
+// backup zones of their alias groups, which need no zone declaration.
+func Origins(zones []config.Zone, aliases config.AliasMap) map[string]bool {
+	origins := make(map[string]bool, len(zones))
+	for _, z := range zones {
+		origins[z.Name+"."] = true
+	}
+	var backups []string
+	for backup, root := range aliases {
+		// A backup zone cannot be the root zone of another one.
+		if _, isBackup := aliases[root]; origins[root] && !isBackup {
+			backups = append(backups, backup)
+		}
+	}
+	for _, backup := range backups {
+		origins[backup] = true
+	}
+	return origins
+}

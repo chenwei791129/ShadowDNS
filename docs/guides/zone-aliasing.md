@@ -58,7 +58,7 @@ Zone data is stored as `map[viewName]map[zoneName]*Zone`, with each `Zone` holdi
 
 If an exact match returns no records, ShadowDNS removes one DNS label at a time and checks the map for `*.<parent>`. In zones served from their own data it follows RFC 4592: a queried name that exists gets no wildcard answer, and the search stops at the first parent that exists. A name exists if it or any name below it has records of any type.
 
-Backup zones deliberately use a looser rule. A queried name gets no wildcard answer if it has A, AAAA or CNAME records in the root zone or as backup overrides. Only a parent with records of its own in the root zone stops the search. Backup zone files often list hostnames missing from the root zone. ShadowDNS keeps only backup overrides, so many of these names rely on a root zone wildcard to avoid NXDOMAIN. A secondary that receives the backup zone by AXFR may return NXDOMAIN or NODATA where ShadowDNS gives a wildcard answer.
+Backup zones deliberately use a looser rule. A queried name gets no wildcard answer if it has A, AAAA or CNAME records in the root zone or as backup overrides. Only a parent with records of its own in the root zone stops the search. Many hostnames listed only in a backup zone file rely on a root zone wildcard to avoid NXDOMAIN. A secondary that receives the backup zone by AXFR may return NXDOMAIN or NODATA where ShadowDNS gives a wildcard answer.
 
 ShadowDNS supports CNAME wildcard synthesis and rewrites the owner name in the response.
 
@@ -68,8 +68,9 @@ For queries of types other than CNAME, if the last target is in the zone but has
 
 ShadowDNS stores overrides from the backup zone file separately. TXT, MX and SRV overrides replace the root's entire record set for the same name and type, including at wildcard names.
 
-A, AAAA and CNAME records are overrides in two cases:
+A, AAAA and CNAME records are overrides in three cases:
 
+- The root zone has no such records at the name and the backup's destination differs from the answer without those records, usually a wildcard. ShadowDNS follows CNAMEs on both sides and compares the final addresses or external name. To save memory, it skips records with the same destination unless a wildcard's CNAME chain depends on that name or wildcard. Skipping them preserves the IPv4 and IPv6 addresses, but the reply may omit CNAMEs and queries for other types may get the wildcard's records.
 - Both zone files have such records at the same name, including a wildcard name, and they differ. ShadowDNS compares them after rewriting the root's names, and ignores TTLs. The backup's records then replace the root's A, AAAA and CNAME records together: if the backup has only an A record, AAAA queries get NODATA even if the root has an AAAA record.
 - A CNAME is at a non-wildcard name with a label starting with `_`, such as `selector._domainkey`, whether or not the root has the name.
 

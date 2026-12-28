@@ -79,7 +79,7 @@ view "default" {
 	}
 	t.Setenv("BACKUP_NAME", "backup.example")
 	for name, contents := range map[string]string{
-		"root.fwd":   "$ORIGIN example.com.\n@ 300 IN SOA ns1.example.com. hostmaster.example.com. 1 300 300 300 300\n",
+		"root.fwd":   "$ORIGIN example.com.\n@ 300 IN SOA ns1.example.com. hostmaster.example.com. 1 300 300 300 300\nwww 300 IN A 192.0.2.10\n",
 		"backup.fwd": "$ORIGIN backup.example.\n@ 300 IN SOA ns1.backup.example. hostmaster.backup.example. 1 300 300 300 300\nwww 300 IN A 192.0.2.10\n",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(contents), 0o600); err != nil {
@@ -135,6 +135,7 @@ $ORIGIN example.com.
 @ IN SOA ns1.example.com. hostmaster.example.com. 1 600 120 604800 300
 @ IN NS  ns1.example.com.
 @ IN MX  10 shared.example.net.
+www IN A 192.0.2.10
 `
 	if err := os.WriteFile(filepath.Join(dir, "root.fwd"), []byte(rootBody), 0o644); err != nil {
 		t.Fatal(err)
@@ -158,7 +159,7 @@ www IN A 192.0.2.10
 		t.Fatalf("dry-run: %v", err)
 	}
 	printed := out.String()
-	// Both types should appear: the www A record (non-overridable → always
+	// Both types should appear: the www A record (equal to root →
 	// deleted) and the apex MX RRSet (equal to root → deleted under the
 	// overridable-equality rule). A loose `||` would let a silent regression
 	// in either branch slip through.
@@ -220,12 +221,14 @@ $ORIGIN example.com.
 @ IN SOA ns1.example.com. hostmaster.example.com. 1 600 120 604800 300
 @ IN NS  ns1.example.com.
 @ IN MX  10 shared.example.net.
+www IN A 192.0.2.10
+api IN A 192.0.2.11
 `
 	if err := os.WriteFile(rootFile, []byte(rootBody), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	// Two non-overridable A records per backup so each pair contributes
+	// Two A records equal to the root's per backup so each pair contributes
 	// multiple deletions for within-pair ordering verification.
 	pair1Body := `$TTL 300
 $ORIGIN alpha.example.
@@ -242,8 +245,8 @@ api IN A 192.0.2.11
 $ORIGIN beta.example.
 @ IN SOA ns1.beta.example. hostmaster.beta.example. 1 300 120 604800 300
 @ IN NS  ns1.beta.example.
-www IN A 192.0.2.20
-api IN A 192.0.2.21
+www IN A 192.0.2.10
+api IN A 192.0.2.11
 `
 	if err := os.WriteFile(pair2File, []byte(pair2Body), 0o644); err != nil {
 		t.Fatal(err)
@@ -377,12 +380,17 @@ view "default" {
 $ORIGIN example.com.
 @ IN SOA ns1.example.com. hostmaster.example.com. 1 600 120 604800 300
 @ IN NS  ns1.example.com.
+www IN A 192.0.2.10
+api IN A 192.0.2.11
+db  IN A 192.0.2.12
+mx1 IN A 192.0.2.13
+mx2 IN A 192.0.2.14
 `
 	if err := os.WriteFile(filepath.Join(dir, "root.fwd"), []byte(rootBody), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	// Five non-overridable A records → five deletion lines guaranteed.
+	// Five A records equal to the root's → five deletion lines guaranteed.
 	backupBody := `$TTL 300
 $ORIGIN backup.example.
 @ IN SOA ns1.backup.example. hostmaster.backup.example. 1 300 120 604800 300
@@ -444,6 +452,7 @@ func TestRunPruneBackup_ApplyWritesPerPair(t *testing.T) {
 $ORIGIN example.com.
 @ IN SOA ns1.example.com. hostmaster.example.com. 1 600 120 604800 300
 @ IN NS  ns1.example.com.
+www IN A 192.0.2.10
 `
 	rootFile := filepath.Join(dir, "root.fwd")
 	if err := os.WriteFile(rootFile, []byte(rootBody), 0o644); err != nil {
@@ -466,7 +475,7 @@ www IN A 192.0.2.10
 $ORIGIN beta.example.
 @ IN SOA ns1.beta.example. hostmaster.beta.example. 1 300 120 604800 300
 @ IN NS  ns1.beta.example.
-www IN A 192.0.2.20
+www IN A 192.0.2.10
 `
 	if err := os.WriteFile(pair2Backup, []byte(pair2Body), 0o644); err != nil {
 		t.Fatal(err)
@@ -553,6 +562,7 @@ func TestRunPruneBackup_ParseFailureOnPairKStopsRun(t *testing.T) {
 $ORIGIN example.com.
 @ IN SOA ns1.example.com. hostmaster.example.com. 1 600 120 604800 300
 @ IN NS  ns1.example.com.
+www IN A 192.0.2.10
 `
 	rootFile := filepath.Join(dir, "root.fwd")
 	if err := os.WriteFile(rootFile, []byte(rootBody), 0o644); err != nil {
@@ -583,7 +593,7 @@ www IN A 192.0.2.10
 $ORIGIN gamma.example.
 @ IN SOA ns1.gamma.example. hostmaster.gamma.example. 1 300 120 604800 300
 @ IN NS  ns1.gamma.example.
-www IN A 192.0.2.30
+www IN A 192.0.2.10
 `
 	if err := os.WriteFile(gammaBackup, []byte(gammaBody), 0o644); err != nil {
 		t.Fatal(err)

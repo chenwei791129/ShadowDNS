@@ -38,6 +38,9 @@ type Zone struct {
 	// exists if it later gains records, so we never need to remove it.
 	emptyNames map[string]struct{}
 
+	// wildcards are the owners in Records that start with "*.".
+	wildcards []string
+
 	// hasHosts tells that Records has address or CNAME records. In a backup zone,
 	// those left after Classify are overrides.
 	hasHosts bool
@@ -54,6 +57,12 @@ func (z *Zone) OwnsHost(name string) bool {
 // a CNAME does for every type.
 func (z *Zone) ReplacesHost(name string, qtype uint16) bool {
 	return z.OwnsHost(name) && (dnsutil.IsHostType(qtype) || len(z.Lookup(name, dns.TypeCNAME)) > 0)
+}
+
+// Wildcards returns the wildcard owners of a zone that Classify has not filtered yet.
+// Callers must not modify the result.
+func (z *Zone) Wildcards() []string {
+	return z.wildcards
 }
 
 // HostRecords returns the address and CNAME records at name, which must be in
@@ -176,6 +185,9 @@ func (z *Zone) AddRR(rr dns.RR) bool {
 	case !ok:
 		z.Records[key] = &qtypeStore{single: true, qtype: qtype, rrs: []dns.RR{rr}}
 		z.addEmptyNames(key)
+		if strings.HasPrefix(key, "*.") {
+			z.wildcards = append(z.wildcards, key)
+		}
 	case s.single && s.qtype == qtype:
 		if containsDuplicate(s.rrs, rr) {
 			stored = false

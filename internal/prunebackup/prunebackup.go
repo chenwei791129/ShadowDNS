@@ -12,6 +12,7 @@ import (
 
 	"github.com/chenwei791129/ShadowDNS/internal/alias"
 	"github.com/chenwei791129/ShadowDNS/internal/dnsutil"
+	"github.com/chenwei791129/ShadowDNS/internal/zone"
 )
 
 // Deletion describes one RR flagged for removal by the diff engine.
@@ -59,6 +60,8 @@ type Plan struct {
 //
 // rewriteRDATALabels is the alias group's rewrite_rdata_labels setting.
 //
+// origins has the origins of all zones in the view, in lookup-fold form.
+//
 // uses tells which files other zones read as well. Records in a file that a
 // non-backup zone reads are kept. In a file shared only by backup zones, records
 // of types no backup zone serves are still deleted, but overridable ones, address
@@ -67,6 +70,7 @@ type Plan struct {
 func PlanPair(
 	backupFile, rootFile string,
 	viewName, backupOrigin, rootOrigin, baseDir string,
+	origins map[string]bool,
 	uses FileUses,
 	rewriteRDATALabels bool,
 	logger *zap.Logger,
@@ -86,6 +90,8 @@ func PlanPair(
 		canonRoot string
 		rootFiles []loadedFile
 		rootIdx   rrsetIndex
+
+		overridesHost func(owner string) bool
 	)
 	if !rootless {
 		canonRoot = dnsutil.LookupKey(rootOrigin)
@@ -99,6 +105,16 @@ func PlanPair(
 			rootRRs[i] = s.RR
 		}
 		rootIdx = buildRRSetIndex(rootRRs)
+
+		// Decide like the server does when it loads the backup zone.
+		backupZone, rootZone := &zone.Zone{Origin: canonBackup}, &zone.Zone{Origin: canonRoot}
+		for _, s := range backupMerged {
+			backupZone.AddRR(s.RR)
+		}
+		for _, rr := range rootRRs {
+			rootZone.AddRR(rr)
+		}
+		overridesHost = alias.DiffersFromRoot(backupZone, rootZone, origins, canonBackup, rewriteRDATALabels)
 	}
 
 	type groupKey struct {
@@ -128,26 +144,6 @@ func PlanPair(
 	usesByPath := make(map[string]fileUse, len(backupFiles))
 	for _, f := range backupFiles {
 		usesByPath[f.Path] = uses[resolvePath(f.Path)]
-	}
-	// Compare all host types together, ignoring duplicates as zone.AddRR does.
-	appendUnique := func(rrs []dns.RR, rr dns.RR) []dns.RR {
-		if slices.ContainsFunc(rrs, func(have dns.RR) bool { return dnsutil.EqualRR(have, rr) }) {
-			return rrs
-		}
-		return append(rrs, rr)
-	}
-	overridesHost := func(owner string) bool {
-		rootOwner := alias.RewriteQName(owner, canonBackup, canonRoot)
-		var root, backup []dns.RR
-		for _, rtype := range []uint16{dns.TypeA, dns.TypeAAAA, dns.TypeCNAME} {
-			for _, rr := range rootIdx[rrsetKey{Owner: rootOwner, Rtype: rtype}] {
-				root = appendUnique(root, rr)
-			}
-			for _, s := range groups[groupKey{Owner: owner, Rtype: rtype}] {
-				backup = appendUnique(backup, s.RR)
-			}
-		}
-		return len(root) > 0 && !alias.SameHosts(backup, root, canonRoot, canonBackup, rewriteRDATALabels)
 	}
 	kept := map[string]bool{}
 	// Records from $GENERATE lines are not compared, so the RRSets of these types
@@ -193,6 +189,10 @@ func PlanPair(
 		if d != decisionDelete || isHost && !rootless && !overridable(k.Owner, k.Rtype) && overridesHost(k.Owner) {
 			continue
 		}
+		// A CNAME hides the root's records of all types, not the backup zone's own.
+		if !isHost && overridable(k.Owner, k.Rtype) && (generated[dns.TypeCNAME] || len(groups[groupKey{Owner: k.Owner, Rtype: dns.TypeCNAME}]) > 0) {
+			continue
+		}
 		// Another zone that reads the file may have a different root to compare
 		// with, or be the one whose apex the NS records belong to. An overridable
 		// RRSet replaces the root's as a whole, so it is kept in all of its files.
@@ -204,7 +204,12 @@ func PlanPair(
 				groups[groupKey{Owner: k.Owner, Rtype: dns.TypeAAAA}],
 				groups[groupKey{Owner: k.Owner, Rtype: dns.TypeCNAME}])
 		}
-		keepRRSet := (canOverride && generated[k.Rtype]) || (canOverride || k.Rtype == dns.TypeNS) && slices.ContainsFunc(together, func(s sourcedRR) bool {
+		// A generated name of any type can end the search for a wildcard, so it is
+		// unknown where names that the root zone lacks lead without their records.
+		missingInRoot := isHost && !rootless && !slices.ContainsFunc([]uint16{dns.TypeA, dns.TypeAAAA, dns.TypeCNAME}, func(rtype uint16) bool {
+			return len(rootIdx[rrsetKey{Owner: alias.RewriteQName(k.Owner, canonBackup, canonRoot), Rtype: rtype}]) > 0
+		})
+		keepRRSet := (canOverride && generated[k.Rtype]) || (missingInRoot && len(generated) > 0) || (canOverride || k.Rtype == dns.TypeNS) && slices.ContainsFunc(together, func(s sourcedRR) bool {
 			return usesByPath[s.File].zones > 1
 		})
 		for _, s := range srrs {

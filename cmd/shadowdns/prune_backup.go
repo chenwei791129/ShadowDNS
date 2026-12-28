@@ -13,6 +13,7 @@ import (
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 
+	"github.com/chenwei791129/ShadowDNS/internal/alias"
 	"github.com/chenwei791129/ShadowDNS/internal/config"
 	"github.com/chenwei791129/ShadowDNS/internal/logging"
 	"github.com/chenwei791129/ShadowDNS/internal/prunebackup"
@@ -124,11 +125,13 @@ func runPruneBackup(out io.Writer, namedConfPath, configPath string, applyWrites
 		rootOrig   string
 		backupFile string
 		rootFile   string
+		origins    map[string]bool // of all zones in the view
 	}
 	var pairs []pair
 
 	for _, v := range cfg.Views {
 		byOrigin := make(map[string]string, len(v.Zones))
+		origins := alias.Origins(v.Zones, aliases)
 		for _, z := range v.Zones {
 			byOrigin[z.Name+"."] = z.File
 		}
@@ -163,6 +166,7 @@ func runPruneBackup(out io.Writer, namedConfPath, configPath string, applyWrites
 				rootOrig:   root,
 				backupFile: backupFile,
 				rootFile:   rootFile,
+				origins:    origins,
 			})
 		}
 	}
@@ -196,7 +200,7 @@ func runPruneBackup(out io.Writer, namedConfPath, configPath string, applyWrites
 		plan, err := prunebackup.PlanPair(
 			p.backupFile, p.rootFile,
 			p.view, p.backupOrig, p.rootOrig,
-			"", uses, shadowCfg.AliasFlags[p.backupOrig], logger, // LoadNamedConf has already applied options.directory
+			"", p.origins, uses, shadowCfg.AliasFlags[p.backupOrig], logger, // LoadNamedConf has already applied options.directory
 		)
 		if err != nil {
 			return err

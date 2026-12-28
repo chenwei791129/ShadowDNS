@@ -96,7 +96,7 @@ func TestRunPruneBackup_SharedFiles(t *testing.T) {
 			name:      "generated records extend a record set",
 			namedConf: viewA,
 			files: map[string]string{
-				"root":   head + "h1 IN TXT primary\n",
+				"root":   head + "h1 IN TXT primary\nwww IN A 192.0.2.1\n",
 				"backup": head + "h1 IN TXT primary\n$GENERATE 1-2 h$ TXT extra\n$INCLUDE shared\n",
 			},
 			want: "txt IN TXT same\n", keep: "h1 IN TXT primary\n",
@@ -105,7 +105,7 @@ func TestRunPruneBackup_SharedFiles(t *testing.T) {
 			name:      "generated records extend the root's record set",
 			namedConf: viewA,
 			files: map[string]string{
-				"root":   head + "h1 IN TXT primary\n$GENERATE 1-2 h$ 60 IN TYPE16 extra\n",
+				"root":   head + "h1 IN TXT primary\nwww IN A 192.0.2.1\n$GENERATE 1-2 h$ 60 IN TYPE16 extra\n",
 				"backup": head + "h1 IN TXT primary\n$INCLUDE shared\n",
 			},
 			want: "txt IN TXT same\n", keep: "h1 IN TXT primary\n",
@@ -143,7 +143,7 @@ func TestRunPruneBackup_SharedFiles(t *testing.T) {
 			name:      "backup zone reads a file below two origins",
 			namedConf: viewA,
 			files: map[string]string{
-				"root":   head + "www.west IN A 192.0.2.1\n",
+				"root":   head + "www.west IN A 192.0.2.1\nwww.east IN A 192.0.2.2\n",
 				"backup": head + "www.west IN A 192.0.2.1\n$INCLUDE shared east\n$INCLUDE shared west\n",
 			},
 			content: "www IN A 192.0.2.2\nptr IN PTR www\n",
@@ -153,11 +153,26 @@ func TestRunPruneBackup_SharedFiles(t *testing.T) {
 			name:      "backup zone reads a file directly and through a symlink",
 			namedConf: viewA,
 			files: map[string]string{
-				"root":   head + "www.west IN A 192.0.2.1\n",
+				"root":   head + "www.west IN A 192.0.2.1\nwww.east IN A 192.0.2.2\n",
 				"backup": head + "$INCLUDE shared east\n$INCLUDE link west\n",
 			},
 			content: "www IN A 192.0.2.2\n",
 			want:    "www IN A 192.0.2.2\n", warn: true,
+		},
+		{
+			// site1 TXT ends the search for a wildcard, so only the A record answers.
+			name:      "generated records of another type below a wildcard",
+			namedConf: viewA,
+			files:     map[string]string{"root": head + "* IN A 192.0.2.1\n$GENERATE 1-2 site$ TXT tenant\n", "backup": withShared},
+			content:   "www.site1 IN A 192.0.2.1\n",
+			want:      "www.site1 IN A 192.0.2.1\n",
+		},
+		{
+			name:      "CNAME into a separate child zone",
+			namedConf: view("a", "example.com=root", "example.net=backup", "child.example.net=child"),
+			files:     map[string]string{"root": head + "* IN A 192.0.2.1\n", "backup": withShared, "child": head + "api IN A 192.0.2.2\n"},
+			content:   "www IN CNAME api.child\n",
+			want:      "www IN CNAME api.child\n",
 		},
 		{
 			name:      "generated addresses in the root",
@@ -182,7 +197,7 @@ func TestRunPruneBackup_SharedFiles(t *testing.T) {
 			name:      "CNAME shared with a zone that reads it below an underscore origin",
 			namedConf: view("a", "example.com=root", "example.net=backup", "example.org=backup-2"),
 			files: map[string]string{
-				"root":     head,
+				"root":     head + "sel IN CNAME key.example.org.\n",
 				"backup":   head + "$INCLUDE shared\n",
 				"backup-2": head + "$ORIGIN _domainkey\n$INCLUDE shared\n",
 			},
@@ -192,14 +207,14 @@ func TestRunPruneBackup_SharedFiles(t *testing.T) {
 		{
 			name:      "CNAME shared with a zone that has an underscore name",
 			namedConf: view("a", "example.com=root", "example.net=backup", "_domainkey.example.org=backup-2"),
-			files:     map[string]string{"root": head, "backup": withShared, "backup-2": withShared},
+			files:     map[string]string{"root": head + "sel IN CNAME key.example.org.\n", "backup": withShared, "backup-2": withShared},
 			content:   "sel IN CNAME key.example.org.\n",
 			want:      "sel IN CNAME key.example.org.\n", warn: true,
 		},
 		{
 			name:      "CNAME read twice by one zone, once below an underscore origin",
 			namedConf: viewA,
-			files:     map[string]string{"root": head, "backup": head + "$INCLUDE shared\n$INCLUDE shared _domainkey\n"},
+			files:     map[string]string{"root": head + "sel IN CNAME key.example.org.\n", "backup": head + "$INCLUDE shared\n$INCLUDE shared _domainkey\n"},
 			content:   "sel IN CNAME key.example.org.\n",
 			want:      "sel IN CNAME key.example.org.\n", warn: true,
 		},
@@ -330,11 +345,16 @@ func TestRunPruneBackup_ComparesRewrittenTargets(t *testing.T) {
 		{"CNAME leading to another override", "", "_a IN CNAME _b", "_a IN CNAME _b\n_b IN CNAME backup.example.org.", true},
 		{"CNAME of an ordinary name with its own target", "", "v IN CNAME root.example.org.", "v IN CNAME backup.example.org.", true},
 		{"CNAME of an ordinary name inherited from the root", "", "v IN CNAME www", "v IN CNAME www", false},
-		{"CNAME of an ordinary name missing in the root", "", "", "v IN CNAME backup.example.org.", false},
+		{"CNAME of an ordinary name missing in the root", "", "", "v IN CNAME backup.example.org.", true},
+		{"CNAME leading where the root's wildcard leads", "", "* IN A 192.0.2.1\nw IN A 192.0.2.1", "v IN CNAME w", false},
+		{"CNAME leading elsewhere than the root's wildcard", "", "* IN A 192.0.2.1\nw IN A 192.0.2.2", "v IN CNAME w", true},
+		{"wildcard missing in the root", "", "* IN A 192.0.2.1", "*.v IN A 192.0.2.2", true},
 		{"different address", "", "v IN A 192.0.2.1", "v IN A 192.0.2.2", true},
 		{"address set in another order", "", "v IN A 192.0.2.1\nv IN A 192.0.2.2", "v IN A 192.0.2.2\nv IN A 192.0.2.1", false},
 		{"one address less", "", "v IN A 192.0.2.1\nv IN AAAA 2001:db8::1", "v IN A 192.0.2.1", true},
 		{"address instead of a CNAME", "", "v IN CNAME www", "v IN A 192.0.2.2", true},
+		{"TXT next to a CNAME that hides the root's", "", "sub IN TXT same", "sub IN TXT same\nsub IN CNAME backup.example.org.", true},
+		{"TXT next to a generated CNAME", "", "h1 IN TXT same", "h1 IN TXT same\n$GENERATE 1-2 h$ CNAME backup.example.org.", true},
 		{"TXT is never rewritten", "", "sub IN TXT mail.example.com.", "sub IN TXT mail.example.com.", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

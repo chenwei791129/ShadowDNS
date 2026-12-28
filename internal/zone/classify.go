@@ -108,12 +108,20 @@ func filterBackupRecords(z *Zone, differs func(owner string) bool, logger *zap.L
 		}
 	}
 
+	// Decided before any record is removed, because differs follows CNAMEs in z.
+	keepHosts := map[string]bool{}
+	if differs != nil {
+		for owner, s := range z.Records {
+			if s.hasHost() && differs(owner) {
+				keepHosts[owner] = true
+			}
+		}
+	}
+
 	z.hasHosts = false
 	for owner, s := range z.Records {
-		// Decided once per owner, before any of its records are removed.
-		keepHosts := differs != nil && s.hasHost() && differs(owner)
 		keep := func(rrtype uint16) bool {
-			kept := dnsutil.Overridable(owner, rrtype) || keepHosts && dnsutil.IsHostType(rrtype)
+			kept := dnsutil.Overridable(owner, rrtype) || dnsutil.IsHostType(rrtype) && keepHosts[owner]
 			z.hasHosts = z.hasHosts || kept && dnsutil.IsHostType(rrtype)
 			return kept
 		}
@@ -141,6 +149,7 @@ func filterBackupRecords(z *Zone, differs func(owner string) bool, logger *zap.L
 		}
 	}
 
+	z.wildcards = nil
 	z.emptyNames = nil
 	for owner := range z.Records {
 		z.addEmptyNames(owner)
