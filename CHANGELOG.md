@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.28.2](https://github.com/chenwei791129/ShadowDNS/compare/v0.28.1...v0.28.2) (2026-12-28)
+
+
+### Bug Fixes
+
+* **alias:** serve backup zone hosts that the root zone lacks ([#115](https://github.com/chenwei791129/ShadowDNS/issues/115)) ([ee9a728](https://github.com/chenwei791129/ShadowDNS/commit/ee9a7285abac823f0ed5e10ceb452c82c67dc492))
+
 ## [0.28.1](https://github.com/chenwei791129/ShadowDNS/compare/v0.28.0...v0.28.1) (2026-12-26)
 
 
