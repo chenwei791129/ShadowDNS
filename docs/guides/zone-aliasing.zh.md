@@ -55,7 +55,7 @@ Zone 資料以 `map[viewName]map[zoneName]*Zone` 儲存，每個 `Zone` 持有 `
 
 精確比對找不到紀錄時，ShadowDNS 會從查詢名稱逐一移除 DNS label，並在 map 中查找 `*.<parent>`。以自身資料提供服務的 zone 遵循 RFC 4592：查詢名稱若已存在，就不會得到 wildcard 答案；搜尋遇到第一個存在的上層名稱就會停止。名稱本身或其下層名稱只要有任何類型的紀錄，就算存在。
 
-備援 zone 刻意採用較寬鬆的規則。查詢名稱若在 root zone 或備援 zone 的覆寫紀錄中有 A、AAAA 或 CNAME，就不會得到 wildcard 答案。只有在 root zone 中本身有紀錄的上層名稱才會讓搜尋停止。備援 zone 檔常列出 root zone 沒有的主機名稱。ShadowDNS 只保留備援 zone 的覆寫紀錄，因此其中許多名稱得靠 root zone 的 wildcard 才能避免 NXDOMAIN。透過 AXFR 取得備援 zone 的 secondary，可能在 ShadowDNS 給出 wildcard 答案時回應 NXDOMAIN 或 NODATA。
+備援 zone 刻意採用較寬鬆的規則。查詢名稱若在 root zone 或備援 zone 的覆寫紀錄中有 A、AAAA 或 CNAME，就不會得到 wildcard 答案。只有在 root zone 中本身有紀錄的上層名稱才會讓搜尋停止。許多只列在備援 zone 檔的主機名稱得靠 root zone 的 wildcard 才能避免 NXDOMAIN。透過 AXFR 取得備援 zone 的 secondary，可能在 ShadowDNS 給出 wildcard 答案時回應 NXDOMAIN 或 NODATA。
 
 ShadowDNS 支援 CNAME wildcard 合成，並會改寫回應中的 owner name。
 
@@ -65,8 +65,9 @@ ShadowDNS 支援 CNAME wildcard 合成，並會改寫回應中的 owner name。
 
 ShadowDNS 會另外儲存備援 zone 檔提供的覆寫紀錄。TXT、MX、SRV 覆寫會取代 root 中名稱與類型相同的整組紀錄，wildcard 名稱也適用。
 
-A、AAAA 與 CNAME 紀錄在兩種情況下屬於覆寫紀錄：
+A、AAAA 與 CNAME 紀錄在三種情況下屬於覆寫紀錄：
 
+- Root zone 在該名稱沒有這類紀錄，而且載入備援 zone 的紀錄後，解析結果與未載入時不同。未載入時通常由 wildcard 回答。ShadowDNS 會追蹤兩邊的 CNAME，比較最後的位址或外部名稱。為節省記憶體，結果相同時就不載入這些紀錄，但 wildcard 的 CNAME 鏈所依賴的名稱或 wildcard 例外。略過這些紀錄不影響 IPv4 與 IPv6 位址，但回應可能不含 CNAME，查詢其他類型時也可能得到 wildcard 的紀錄。
 - 兩邊的 zone 檔在同一個名稱（包括 wildcard 名稱）都有這類紀錄，但內容不同。比較時會先改寫 root 紀錄中的名稱，並忽略 TTL。備援 zone 的紀錄會一併取代 root 的 A、AAAA 與 CNAME：若備援 zone 只有 A，即使 root 有 AAAA，查詢 AAAA 仍會得到 NODATA。
 - CNAME 位於非 wildcard 名稱，且名稱中有以 `_` 開頭的 label，例如 `selector._domainkey`。無論 root 有沒有這個名稱都適用。
 

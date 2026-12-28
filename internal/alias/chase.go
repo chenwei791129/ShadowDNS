@@ -229,24 +229,3 @@ func (c *chase) collapsed(qname string) (rrs []dns.RR, nodata bool, withheld []W
 	}
 	return nil, true, c.withheld
 }
-
-// DiffersFromRoot returns a function that tells whether a backup zone's address and
-// CNAME records at owner replace the root zone's: both zones have such records there
-// and they differ. A name that only the backup zone has does not count; loading
-// those would defeat the memory savings of aliasing.
-func DiffersFromRoot(backupZone, rootZone *zone.Zone, backupOriginalCase string, rewriteRDATALabels bool) func(owner string) bool {
-	if rootZone == nil {
-		return nil
-	}
-	var rootOwner []byte
-	return func(owner string) bool {
-		// Large deployments have millions of names that the root zone lacks, so look
-		// the name up without allocating. All owners end in the origin.
-		rootOwner = append(append(rootOwner[:0], strings.TrimSuffix(owner, backupZone.Origin)...), rootZone.Origin...)
-		if _, ok := rootZone.Records[string(rootOwner)]; !ok {
-			return false
-		}
-		root := rootZone.HostRecords(string(rootOwner))
-		return len(root) > 0 && !SameHosts(backupZone.HostRecords(owner), root, rootZone.Origin, backupOriginalCase, rewriteRDATALabels)
-	}
-}

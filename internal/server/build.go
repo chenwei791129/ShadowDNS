@@ -2,11 +2,14 @@ package server
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 
 	"go.uber.org/zap"
 
 	"github.com/chenwei791129/ShadowDNS/internal/alias"
 	"github.com/chenwei791129/ShadowDNS/internal/config"
+	"github.com/chenwei791129/ShadowDNS/internal/dnsutil"
 	"github.com/chenwei791129/ShadowDNS/internal/transfer"
 	"github.com/chenwei791129/ShadowDNS/internal/view"
 	"github.com/chenwei791129/ShadowDNS/internal/zone"
@@ -66,6 +69,21 @@ func BuildState(
 		seenOrigins := make([]string, 0, len(v.Zones))
 		seenSet := make(map[string]bool, len(v.Zones))
 
+		// A CNAME can lead from a backup zone into a more specific zone, so a backup
+		// zone is also loaded again if one below it was added or removed.
+		origins := alias.Origins(v.Zones, aliases)
+		var changedOrigins []string
+		if prev != nil {
+			added := maps.Clone(origins)
+			for _, origin := range prev.ZoneOrigins[v.Name] {
+				if !origins[origin] {
+					changedOrigins = append(changedOrigins, origin)
+				}
+				delete(added, origin)
+			}
+			changedOrigins = slices.AppendSeq(changedOrigins, maps.Keys(added))
+		}
+
 		// Backup zones are compared with their root zone, so root zones come first.
 		zones := make([]config.Zone, 0, len(v.Zones))
 		for _, wantBackup := range []bool{false, true} {
@@ -81,7 +99,11 @@ func BuildState(
 
 			rootZone := rootZones[v.Name][aliases[origin]]
 			rewriteRDATALabels := aliasFlags[origin]
-			parsed, fp, reused, err := loadZone(z, origin, prev, v.Name, mode, includes, aliases, rootZone, rewriteRDATALabels, logger)
+			zonePrev := prev
+			if _, isBackup := aliases[origin]; isBackup && slices.ContainsFunc(changedOrigins, func(o string) bool { return dnsutil.IsInZone(o, origin) }) {
+				zonePrev = nil
+			}
+			parsed, fp, reused, err := loadZone(z, origin, zonePrev, v.Name, mode, includes, aliases, rootZone, rewriteRDATALabels, logger)
 			if err != nil {
 				return ServerState{}, BuildSummary{}, fmt.Errorf("view %q zone %q: %w", v.Name, z.Name, err)
 			}
@@ -94,7 +116,7 @@ func BuildState(
 				if backupOrigin == "" {
 					backupOrigin = origin
 				}
-				differs := alias.DiffersFromRoot(parsed, rootZone, backupOrigin, rewriteRDATALabels)
+				differs := alias.DiffersFromRoot(parsed, rootZone, origins, backupOrigin, rewriteRDATALabels)
 				zone.Classify(parsed, aliases, differs, logger)
 			}
 
